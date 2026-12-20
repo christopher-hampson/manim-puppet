@@ -237,3 +237,7 @@ uv run manim -pql examples/deform_demo.py Noodle      # mesh deformation
 uv run manim -pql examples/sam_demo.py SamDemo        # the example avatar
 python examples/assets/make_sam.py                    # rebuild sam.svg
 ```
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). This covers the code and the example assets (Sam, Blob, Noodle and the demo audio and take).

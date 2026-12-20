@@ -10,9 +10,18 @@ from manim_puppet.naming import canonical_viseme, decode_name, norm
 ASSETS = Path(__file__).parents[1] / "examples" / "assets"
 
 
+SAM = ASSETS / "sam.puppet.toml"
+
+# A tiny puppet with only a few mouth shapes, to test viseme fallbacks.
+MINI = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<g id="Head"><circle cx="50" cy="50" r="40" fill="#fc9"/>
+<g id="Mouth"><g id="Neutral"><path d="M40 70 L60 70" stroke="#000"/></g>
+<g id="Oh" data-hidden="1"><circle cx="50" cy="70" r="6"/></g></g></g></svg>"""
+
+
 @pytest.fixture(scope="module")
-def blob():
-    return Puppet(ASSETS / "blob.svg")
+def sam():
+    return Puppet(SAM, breathing=False)
 
 
 def test_naming():
@@ -22,47 +31,53 @@ def test_naming():
     assert canonical_viseme("W-Oo") == canonical_viseme("oo") == "W-Oo"
 
 
-def test_roles_and_limbs(blob):
+def test_roles_and_limbs(sam):
     for role in ("head", "mouth", "left_pupil", "right_blink", "left_eyebrow"):
-        assert role in blob.roles
-    assert set(blob.limbs) == {"left_arm", "right_arm", "left_leg", "right_leg"}
-    assert {"Neutral", "Aa", "Ee", "Oh", "M", "W-Oo"} <= set(blob.visemes)
+        assert role in sam.roles
+    assert set(sam.limbs) == {"left_arm", "right_arm"}
+    assert {"Neutral", "Aa", "Ee", "Oh", "M", "W-Oo"} <= set(sam.visemes)
 
 
-def _visible(blob, key):
-    return all(m._pp_visible for m in blob.tree.mobjects_of(key))
+def _visible(sam, key):
+    return all(m._pp_visible for m in sam.tree.mobjects_of(key))
 
 
-def test_viseme_swap(blob):
-    blob.set_pose(viseme="Aa")
-    assert _visible(blob, blob.visemes["Aa"])
-    assert not _visible(blob, blob.visemes["Neutral"])
-    blob.set_pose(viseme="Surprised")  # missing -> fallback to Oh
-    assert _visible(blob, blob.visemes["Oh"])
-    blob.reset_pose()
+def test_viseme_swap(sam):
+    sam.set_pose(viseme="Aa")
+    assert _visible(sam, sam.visemes["Aa"])
+    assert not _visible(sam, sam.visemes["Neutral"])
+    sam.reset_pose()
 
 
-def test_blink_and_gaze(blob):
-    pupil = blob.tree.mobjects_of(blob.roles["left_pupil"])[0]
+def test_missing_viseme_falls_back(tmp_path):
+    svg = tmp_path / "mini.svg"
+    svg.write_text(MINI)
+    p = Puppet(svg)
+    p.set_pose(viseme="Surprised")  # missing -> fallback to Oh
+    assert _visible(p, p.visemes["Oh"])
+
+
+def test_blink_and_gaze(sam):
+    pupil = sam.tree.mobjects_of(sam.roles["left_pupil"])[0]
     x0 = pupil.get_center()[0]
-    blob.set_pose(gaze_x=1)
+    sam.set_pose(gaze_x=1)
     assert pupil.get_center()[0] > x0
-    blob.set_pose(blink_left=1)
-    assert _visible(blob, blob.roles["left_blink"])
-    assert not _visible(blob, blob.roles["left_pupil"])
-    blob.reset_pose()
+    sam.set_pose(blink_left=1)
+    assert _visible(sam, sam.roles["left_blink"])
+    assert not _visible(sam, sam.roles["left_pupil"])
+    sam.reset_pose()
 
 
-def test_render_is_stateless(blob):
-    pts = [m.points.copy() for m in blob._leaves]
-    blob.set_pose(head_tilt=30, brow_left=1, body_tilt=10)
-    blob.reset_pose()
-    for a, m in zip(pts, blob._leaves):
+def test_render_is_stateless(sam):
+    pts = [m.points.copy() for m in sam._leaves]
+    sam.set_pose(head_tilt=30, brow_left=1, body_tilt=10)
+    sam.reset_pose()
+    for a, m in zip(pts, sam._leaves):
         np.testing.assert_allclose(a, m.points, atol=1e-9)
 
 
 def test_placement_follows_manim_transforms():
-    p = Puppet(ASSETS / "blob.svg")
+    p = Puppet(SAM, breathing=False)
     p.shift([2, 1, 0]).scale(0.5).rotate(0.3)
     before = [m.points.copy() for m in p._leaves]
     p.render()  # re-render must keep the user's placement
@@ -87,11 +102,11 @@ def test_fabrik_reaches():
     np.testing.assert_allclose(np.linalg.norm(np.diff(sol, axis=0), axis=1), 1.0, atol=1e-6)
 
 
-def test_puppet_pin(blob):
-    target = blob.to_scene(blob.handle_position("Left Shoulder")) + np.array([0.6, 0.6, 0])
-    blob.pin("left_arm", target)
-    np.testing.assert_allclose(blob.limb_end("left_arm")[:2], target[:2], atol=1e-6)
-    blob.release()
+def test_puppet_pin(sam):
+    target = sam.to_scene(sam.handle_position("Left Shoulder")) + np.array([0.6, 0.6, 0])
+    sam.pin("left_arm", target)
+    np.testing.assert_allclose(sam.limb_end("left_arm")[:2], target[:2], atol=1e-6)
+    sam.release()
 
 
 def test_tracks_roundtrip(tmp_path):
@@ -118,7 +133,7 @@ def test_lipsync_on_speech():
 
 
 def test_performance_clock():
-    p = Puppet(ASSETS / "blob.svg")
+    p = Puppet(SAM, breathing=False)
     v = VisemeTrack([(0, "Neutral"), (0.5, "Oh")], duration=1.0)
     p.perform(lipsync=v)
     p.update(0.6)

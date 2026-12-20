@@ -2,6 +2,8 @@
 
 * :func:`solve_two_bone` - exact solution for arms and legs.
 * :func:`solve_fabrik` - FABRIK for chains of any length.
+* :func:`solve_smooth` - reaches like FABRIK but keeps the drawn curve
+  (tails, tentacles): each joint stays as close to its rest angle as it can.
 * :func:`solve_chain` - picks one of the above.
 
 All functions work on 2D numpy points and return the new joint positions
@@ -76,6 +78,56 @@ def solve_fabrik(joints, target, iterations=20, tolerance=1e-4, pole=None):
     return p
 
 
+def _angles(points):
+    """Relative joint angles of a chain (first one absolute)."""
+    d = np.diff(np.asarray(points, float), axis=0)
+    a = np.arctan2(d[:, 1], d[:, 0])
+    rel = np.diff(a, prepend=0.0)
+    return (rel + np.pi) % (2 * np.pi) - np.pi if len(rel) else rel
+
+
+def _forward(root, lengths, theta):
+    a = np.cumsum(theta)
+    steps = lengths[:, None] * np.stack([np.cos(a), np.sin(a)], axis=1)
+    return np.vstack([root, root + np.cumsum(steps, axis=0)])
+
+
+def solve_smooth(rest_joints, target, root=None, previous=None, iterations=60, stiffness=0.5):
+    """Reach ``target`` while bending as little as possible from the rest shape.
+
+    Damped least squares on the joint angles. The null-space step pulls every
+    joint back toward its rest angle, so a curled tip stays curled and the
+    bending is spread along the chain instead of collecting in kinks.
+    If the target is out of reach the chain stretches toward it.
+    """
+    rest = np.asarray(rest_joints, float)
+    root = rest[0] if root is None else np.asarray(root, float)[:2]
+    target = np.asarray(target, float)[:2]
+    lengths = np.linalg.norm(np.diff(rest, axis=0), axis=1)
+    total = lengths.sum()
+    theta_rest = _angles(rest)
+    theta = _angles(previous) if previous is not None else theta_rest.copy()
+    tol = 1e-9 * max(total, 1.0)
+    for it in range(iterations + 10):
+        p = _forward(root, lengths, theta)
+        e = target - p[-1]
+        r = p[-1] - p[:-1]
+        J = np.stack([-r[:, 1], r[:, 0]])                       # 2 x n
+        mu = 1e-3 * total if it < iterations else 1e-9 * total  # polish exactly at the end
+        Jp = J.T @ np.linalg.inv(J @ J.T + (mu * mu) * np.eye(2))
+        step = Jp @ e
+        if it < iterations:
+            pull = (theta_rest - theta + np.pi) % (2 * np.pi) - np.pi
+            step = step + stiffness * (pull - Jp @ (J @ pull))
+        elif e @ e < tol * tol:
+            break
+        biggest = np.abs(step).max()
+        if biggest > 0.35:
+            step *= 0.35 / biggest
+        theta = theta + step
+    return _forward(root, lengths, theta)
+
+
 def solve_chain(rest_joints, target, root=None, bend=1.0, previous=None):
     """Solve a chain given its rest joint positions (root ... effector).
 
@@ -90,10 +142,7 @@ def solve_chain(rest_joints, target, root=None, bend=1.0, previous=None):
         return np.array([root, root + lengths[0] * _unit(np.asarray(target) - root)])
     if len(rest) == 3:
         return solve_two_bone(root, lengths[0], lengths[1], target, bend)
-    start = rest - rest[0] + root if previous is None else np.asarray(previous, float)
-    start = start.copy()
-    start[0] = root
-    return solve_fabrik(start, target)
+    return solve_smooth(rest, target, root=root, previous=previous)
 
 
 def segment_transforms(rest_joints, new_joints):

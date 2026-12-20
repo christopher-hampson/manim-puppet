@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     viewBox="0 0 400 640" width="400" height="640">
+  <g id="Blob" inkscape:label="+Blob">
+    <g id="Body">
+      <g id="Left_x20_Leg">
+        <g id="Left Thigh"><rect x="225" y="440" width="34" height="80" rx="16" fill="#3b5b92"/></g>
+        <g id="Left Shin"><rect x="225" y="510" width="34" height="80" rx="16" fill="#3b5b92"/>
+          <g id="Left Foot"><ellipse cx="255" cy="595" rx="34" ry="14" fill="#222"/></g></g>
+        <circle id="Left Hip" cx="242" cy="452" r="4" fill="red"/>
+        <circle id="Left Knee" cx="242" cy="520" r="4" fill="red"/>
+        <circle id="Left Ankle" cx="242" cy="585" r="4" fill="red"/>
+      </g>
+      <g id="Right Leg">
+        <g id="Right Thigh"><rect x="141" y="440" width="34" height="80" rx="16" fill="#3b5b92"/></g>
+        <g id="Right Shin"><rect x="141" y="510" width="34" height="80" rx="16" fill="#3b5b92"/>
+          <g id="Right Foot"><ellipse cx="145" cy="595" rx="34" ry="14" fill="#222"/></g></g>
+        <circle id="Right Hip" cx="158" cy="452" r="4" fill="red"/>
+        <circle id="Right Knee" cx="158" cy="520" r="4" fill="red"/>
+        <circle id="Right Ankle" cx="158" cy="585" r="4" fill="red"/>
+      </g>
+      <g id="Torso"><path d="M130 300 Q200 260 270 300 L280 460 Q200 490 120 460 Z" fill="#e8734a"/></g>
+      <g id="Left Arm">
+        <g id="Left Upper Arm"><rect x="262" y="300" width="28" height="80" rx="14" fill="#d9603a"/></g>
+        <g id="Left Forearm"><rect x="262" y="370" width="28" height="75" rx="14" fill="#d9603a"/></g>
+        <g id="Left Hand"><circle cx="276" cy="452" r="17" fill="#f2c9a0"/></g>
+        <circle id="Left Shoulder" cx="276" cy="312" r="4" fill="red"/>
+        <circle id="Left Elbow" cx="276" cy="378" r="4" fill="red"/>
+        <circle id="Left Wrist" cx="276" cy="440" r="4" fill="red"/>
+      </g>
+      <g id="Right Arm">
+        <g id="Right Upper Arm"><rect x="110" y="300" width="28" height="80" rx="14" fill="#d9603a"/></g>
+        <g id="Right Forearm"><rect x="110" y="370" width="28" height="75" rx="14" fill="#d9603a"/></g>
+        <g id="Right Hand"><circle cx="124" cy="452" r="17" fill="#f2c9a0"/></g>
+        <circle id="Right Shoulder" cx="124" cy="312" r="4" fill="red"/>
+        <circle id="Right Elbow" cx="124" cy="378" r="4" fill="red"/>
+        <circle id="Right Wrist" cx="124" cy="440" r="4" fill="red"/>
+      </g>
+    </g>
+    <g id="Head">
+      <circle id="Neck Origin" inkscape:label="+Origin" cx="200" cy="290" r="4" fill="red"/>
+      <ellipse id="Face" cx="200" cy="180" rx="115" ry="110" fill="#f2c9a0"/>
+      <g id="Left Eyebrow"><path d="M222 112 Q245 98 268 110 L266 118 Q245 108 224 120 Z" fill="#4a2f1b"/></g>
+      <g id="Right Eyebrow"><path d="M178 112 Q155 98 132 110 L134 118 Q155 108 176 120 Z" fill="#4a2f1b"/></g>
+      <g id="Left Eye">
+        <ellipse id="Left Eyeball" cx="245" cy="150" rx="22" ry="20" fill="#fff" stroke="#333" stroke-width="2"/>
+        <circle id="Left Pupil" cx="245" cy="150" r="8" fill="#222"/>
+        <path id="Left Blink" d="M223 150 Q245 162 267 150" fill="none" stroke="#333" stroke-width="3"/>
+      </g>
+      <g id="Right Eye">
+        <ellipse id="Right Eyeball" cx="155" cy="150" rx="22" ry="20" fill="#fff" stroke="#333" stroke-width="2"/>
+        <circle id="Right Pupil" cx="155" cy="150" r="8" fill="#222"/>
+        <path id="Right Blink" d="M133 150 Q155 162 177 150" fill="none" stroke="#333" stroke-width="3"/>
+      </g>
+      <path id="Nose" d="M200 165 Q210 190 196 195" fill="none" stroke="#c48a64" stroke-width="3"/>
+      <g id="Mouth">
+        <g id="Neutral"><path d="M175 230 Q200 240 225 230" fill="none" stroke="#5a2a1a" stroke-width="4"/></g>
+        <g id="Smile"><path d="M168 222 Q200 254 232 222 Q200 240 168 222 Z" fill="#5a2a1a"/></g>
+        <g id="M"><path d="M178 232 L222 232" stroke="#5a2a1a" stroke-width="5"/></g>
+        <g id="Aa"><ellipse cx="200" cy="235" rx="24" ry="20" fill="#5a2a1a"/><ellipse cx="200" cy="246" rx="13" ry="6" fill="#d9506a"/></g>
+        <g id="D"><rect x="180" y="225" width="40" height="18" rx="8" fill="#5a2a1a"/><rect x="184" y="226" width="32" height="5" fill="#fff"/></g>
+        <g id="Ee"><path d="M172 228 Q200 250 228 228 Z" fill="#5a2a1a"/><rect x="180" y="228" width="40" height="5" fill="#fff"/></g>
+        <g id="F"><path d="M178 232 Q200 240 222 232" fill="none" stroke="#5a2a1a" stroke-width="6"/><rect x="186" y="226" width="28" height="6" fill="#fff"/></g>
+        <g id="L"><ellipse cx="200" cy="234" rx="20" ry="14" fill="#5a2a1a"/><ellipse cx="200" cy="228" rx="8" ry="4" fill="#d9506a"/></g>
+        <g id="Oh"><ellipse cx="200" cy="236" rx="17" ry="19" fill="#5a2a1a"/></g>
+        <g id="R"><ellipse cx="200" cy="234" rx="15" ry="12" fill="#5a2a1a"/><rect x="190" y="223" width="20" height="5" fill="#fff"/></g>
+        <g id="S"><rect x="178" y="228" width="44" height="10" rx="5" fill="#5a2a1a"/><rect x="180" y="229" width="40" height="8" fill="#fff"/></g>
+        <g id="Uh"><ellipse cx="200" cy="234" rx="20" ry="11" fill="#5a2a1a"/></g>
+        <g id="W-Oo"><ellipse cx="200" cy="234" rx="10" ry="11" fill="#5a2a1a"/></g>
+      </g>
+    </g>
+  </g>
+</svg>

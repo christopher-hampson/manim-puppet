@@ -1,0 +1,981 @@
+"""The studio engine: camera, microphone, live puppet, recording and takes.
+
+Threads:
+
+* camera: reads frames, tracks the face (MediaPipe), smooths the values;
+* audio: microphone (``sounddevice``) or a video file's soundtrack, with a
+  live viseme guess for the preview;
+* render: poses the puppet from the live inputs (or a take being played),
+  draws it with Manim's Cairo camera and publishes a JPEG;
+* sampler: while recording, stores every armed input 30 times a second.
+
+Only the render thread touches the :class:`~manim_puppet.Puppet`; everything
+else sends it commands through :meth:`Studio.call`.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import queue
+import re
+import threading
+import time
+import wave
+from collections import deque
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+
+from ..lipsync import SR, classify, features, lipsync
+from ..naming import norm
+from ..puppet import Puppet
+from ..tracks import MotionTrack, Pose, VisemeTrack
+
+FACE = ("head_x", "head_y", "head_tilt", "head_turn", "head_nod", "head_scale")
+BROWS = ("brow_left", "brow_right", "brow_angle_left", "brow_angle_right")
+GAZE = ("gaze_x", "gaze_y")
+BLINK = ("blink_left", "blink_right")
+MOUTH = ("mouth_open", "smile")
+RECORD_RATE = 30.0
+PREVIEW_FPS = 24.0
+TRIGGER_KEYS = "1234567890qwetyuioasdfghjklzxcvbnm"  # not R (record) or P (rest pose)
+
+DEFAULT_SETTINGS = {
+    "mirror": True,
+    "countdown": 3,
+    "face": {"enabled": True, "head_position": 1.0, "head_tilt": 1.0, "head_turn": 1.0,
+             "head_scale": 1.0, "head_nod": 1.0, "eyebrows": 1.0, "smoothing": 0.4},
+    "gaze": {"enabled": True, "strength": 1.0},
+    "blink": {"camera": True, "auto": False},
+    "lipsync": {"enabled": True, "gate_db": -45.0},
+    "breathe": {"enabled": True, "rate": 13.0, "depth": 0.02},
+    "turner": {"parallax": 0.06, "view_threshold": 0.5},
+    "limits": {"head_x": 0.12, "head_y": 0.06, "head_tilt": 25.0},
+    "dragger": {"hold": False},
+    "body": {"follow": 0.0, "follow_tilt": 0.0, "follow_turn": 0.0, "lag": 0.0, "shoulder_lift": 0.0},
+    "arm": {"face": True, "eyebrows": True, "gaze": True, "blink": True, "mouth": True,
+            "lipsync": True, "dragger": True, "triggers": True},
+}
+
+
+def _safe_stem(name: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9_-]+", "-", name.strip()).strip("-").lower()
+    return s or "take"
+
+
+def write_wav(path, samples: np.ndarray, sr: int = SR):
+    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+def update_toml_tables(path: Path, tables: dict[str, dict]) -> None:
+    """Replace (or add) whole ``[table]`` blocks in a TOML file, keeping the rest."""
+    text = path.read_text() if path.exists() else ""
+    for name, values in tables.items():
+        block = f"[{name}]\n" + "".join(f"{k} = {_toml_value(v)}\n" for k, v in values.items())
+        # the table's own lines, up to a blank line or the next table (keeps the
+        # comments written above the following table)
+        pat = re.compile(rf"^\[{re.escape(name)}\][^\n]*\n(?:(?!\[)[^\n]*\S[^\n]*\n?)*", re.M)
+        if pat.search(text):
+            text = pat.sub(lambda _m: block, text, count=1)
+        else:
+            text = text.rstrip("\n") + "\n\n" + block
+    path.write_text(text.rstrip("\n") + "\n")
+
+
+def _toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return f"{v:g}" if isinstance(v, float) else str(v)
+    return json.dumps(str(v))
+
+
+# --------------------------------------------------------------------------
+# inputs
+# --------------------------------------------------------------------------
+class CameraInput:
+    """Webcam (index) or a video file played back in real time, looping."""
+
+    def __init__(self, source):
+        import cv2
+
+        self.cv2 = cv2
+        self.is_file = not isinstance(source, int)
+        self.cap = cv2.VideoCapture(str(source) if self.is_file else source)
+        if not self.cap.isOpened():
+            raise RuntimeError(f"could not open camera {source!r}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self._t0 = time.monotonic()
+        self._n = 0
+
+    def read(self):
+        if self.is_file:  # pace like a live camera
+            due = self._t0 + self._n / self.fps
+            delay = due - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        ok, frame = self.cap.read()
+        if not ok and self.is_file:
+            self.cap.set(self.cv2.CAP_PROP_POS_FRAMES, 0)
+            self._t0, self._n = time.monotonic(), 0
+            ok, frame = self.cap.read()
+        self._n += 1
+        return frame if ok else None
+
+    def close(self):
+        self.cap.release()
+
+
+class AudioInput:
+    """Microphone through ``sounddevice``, or a file's soundtrack in real time."""
+
+    BLOCK = 320  # 20 ms at 16 kHz
+
+    def __init__(self, on_block, file=None):
+        self.on_block = on_block
+        self.file = file
+        self._stream = None
+        self._stop = threading.Event()
+        self.name = ""
+
+    def start(self):
+        if self.file is not None:
+            from ..lipsync import load_audio
+
+            x = load_audio(self.file)
+            if not len(x):
+                raise RuntimeError("the video has no sound")
+            self.name = f"soundtrack of {Path(self.file).name}"
+            threading.Thread(target=self._play_file, args=(x,), daemon=True).start()
+            return
+        import sounddevice as sd
+
+        def cb(indata, frames, t, status):
+            self.on_block(indata[:, 0].astype(np.float32).copy())
+
+        self._stream = sd.InputStream(samplerate=SR, channels=1, blocksize=self.BLOCK,
+                                      dtype="float32", callback=cb)
+        self._stream.start()
+        dev = sd.query_devices(kind="input")
+        self.name = dev.get("name", "microphone") if isinstance(dev, dict) else "microphone"
+
+    def _play_file(self, x):
+        t0, i = time.monotonic(), 0
+        while not self._stop.is_set():
+            due = t0 + i / SR
+            delay = due - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            block = x[i:i + self.BLOCK]
+            if len(block) < self.BLOCK:  # loop with the video
+                t0, i = time.monotonic(), 0
+                continue
+            self.on_block(block.astype(np.float32))
+            i += self.BLOCK
+
+    def close(self):
+        self._stop.set()
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+
+
+# --------------------------------------------------------------------------
+def _fast_camera_class():
+    """A Manim ``Camera`` that caches each path's subpath layout.
+
+    Puppet parts only move rigidly (or by mesh warps that keep the point
+    count), so where a path splits into subpaths never changes; Manim
+    recomputes it for every shape on every frame, which dominates the
+    preview's draw time.
+    """
+    from manim import Camera
+
+    class FastCamera(Camera):
+        _layout: dict = {}
+
+        def set_cairo_context_path(self, ctx, vmobject):
+            points = self.transform_points_pre_display(vmobject, vmobject.points)
+            n = len(points)
+            if n == 0:
+                return self
+            key = id(vmobject)
+            lay = self._layout.get(key)
+            if lay is None or lay[0] != n or lay[1] is not vmobject:
+                nppcc = vmobject.n_points_per_cubic_curve
+                subs = []
+                for a, b in vmobject.get_subpath_split_indices_from_points(points, n_dims=2):
+                    a, b = int(a), int(b)
+                    if b - a >= nppcc:
+                        closed = bool(vmobject.consider_points_equals_2d(points[a], points[b - 1]))
+                        subs.append((a, b, closed))
+                lay = self._layout[key] = (n, vmobject, subs)
+            ctx.new_path()
+            xy = points[:, :2].ravel().tolist()
+            move, curve, new_sub, close = ctx.move_to, ctx.curve_to, ctx.new_sub_path, ctx.close_path
+            for a, b, closed in lay[2]:
+                new_sub()
+                move(xy[2 * a], xy[2 * a + 1])
+                for i in range(2 * a + 2, 2 * b - 5, 8):
+                    curve(*xy[i:i + 6])
+                if closed:
+                    close()
+            return self
+
+    return FastCamera
+
+
+class Studio:
+    """Live puppet performance with recording, like Character Animator.
+
+    Parameters
+    ----------
+    puppet
+        ``.toml`` or ``.svg`` puppet file.
+    camera
+        Webcam index, a video file, or ``None`` for no camera.
+    microphone
+        Use the microphone (or, with a video file, its soundtrack).
+    takes
+        Folder for recorded takes (default: ``takes`` next to the puppet).
+    size
+        Pixel size of the (square) puppet preview.
+    """
+
+    def __init__(self, puppet, *, camera=0, microphone: bool = True, takes=None,
+                 size: int = 720, start_camera: bool = True):
+        self.puppet_path = Path(puppet).resolve()
+        self.takes_dir = Path(takes) if takes else self.puppet_path.parent / "takes"
+        self.takes_dir.mkdir(parents=True, exist_ok=True)
+        self.size = size
+        self.camera_source = camera
+        self.want_mic = microphone
+        self.settings = deepcopy(DEFAULT_SETTINGS)
+
+        self._lock = threading.RLock()
+        self._cmds: queue.Queue = queue.Queue()
+        self._stop = threading.Event()
+        self.messages: deque = deque(maxlen=20)
+
+        # live inputs
+        self.face_raw: dict[str, float] = {}
+        self.face_found = False
+        self.face_time = 0.0
+        self.calibrating_until = 0.0
+        self._solver = None
+        self.camera_on = False
+        self.camera_error = ""
+        self.camera_jpeg: bytes | None = None
+        self.camera_seq = 0
+        self.mic_on = False
+        self.mic_error = ""
+        self.mic_name = ""
+        self.mic_db = -90.0
+        self._ring = np.zeros(SR, np.float32)  # last second of audio
+        self.live_viseme = "Neutral"
+        self.drags: dict[str, list] = {}       # limb -> [rest point, active, returning info]
+        self.triggers: dict[str, int | None] = {}
+
+        # recording / playback
+        self.state = "live"  # live | countdown | recording | playing
+        self.countdown_end = 0.0
+        self.rec_start = 0.0
+        self._rows: list = []
+        self._audio_rec: list | None = None
+        self._live_visemes: list = []
+        self.playing: dict | None = None
+        self.last_take: str | None = None
+
+        # puppet + renderer (built on the render thread's first loop)
+        self.puppet_jpeg: bytes | None = None
+        self.puppet_seq = 0
+        self.frame_cond = threading.Condition()
+        self.handles: dict = {}
+        self.render_ms = 0.0
+        self._threads: list[threading.Thread] = []
+        self._start_camera = start_camera
+        self._ready = threading.Event()
+        self.puppet_info: dict = {}
+
+    # ------------------------------------------------------------ lifecycle
+    def start(self):
+        t = threading.Thread(target=self._render_loop, daemon=True, name="render")
+        t.start()
+        self._threads.append(t)
+        if not self._ready.wait(120):
+            raise RuntimeError("puppet did not load")
+        if self.puppet_error:
+            raise RuntimeError(self.puppet_error)
+        if self.camera_source is not None and self._start_camera:
+            self.set_camera(True)
+        if self.want_mic:
+            self.set_mic(True)
+        t = threading.Thread(target=self._sample_loop, daemon=True, name="sampler")
+        t.start()
+        self._threads.append(t)
+        return self
+
+    def close(self):
+        self._stop.set()
+        self.set_camera(False)
+        self.set_mic(False)
+        for t in threading.enumerate():
+            if t.name in ("camera", "render", "sampler", "visemes") and t is not threading.current_thread():
+                t.join(timeout=3)
+
+    def log(self, text, level="info"):
+        self.messages.append({"t": time.time(), "level": level, "text": text})
+
+    def call(self, fn):
+        """Run ``fn(puppet)`` on the render thread."""
+        self._cmds.put(fn)
+
+    # ------------------------------------------------------------ camera
+    def set_camera(self, on: bool):
+        if on and not self.camera_on:
+            if self.camera_source is None:
+                self.camera_error = "no camera source"
+                return
+            self.camera_on = True
+            self.camera_error = ""
+            t = threading.Thread(target=self._camera_loop, daemon=True, name="camera")
+            t.start()
+        elif not on:
+            self.camera_on = False
+
+    def set_rest_pose(self, seconds: float = 1.0):
+        """Capture your neutral face (Character Animator's *Set Rest Pose*)."""
+        if self._solver is not None:
+            self._solver.reset_calibration()
+        self.calibrating_until = time.monotonic() + seconds
+        self.log("Set rest pose: hold a neutral face")
+
+    def _camera_loop(self):
+        try:
+            import cv2
+
+            from ..mocap import FaceSolver, FaceTracker
+            cam = CameraInput(self.camera_source)
+            tracker = FaceTracker()
+        except Exception as exc:  # missing extras, no device...
+            self.camera_on = False
+            self.camera_error = (f"{exc}. Install the camera extras: uv sync --extra studio"
+                                 if isinstance(exc, ImportError) else str(exc))
+            self.log(f"Camera: {self.camera_error}", "error")
+            return
+        self._solver = FaceSolver(mirror=self.settings["mirror"])
+        self.set_rest_pose(1.0)
+        self.log(f"Camera on ({'video ' + Path(str(self.camera_source)).name if cam.is_file else 'webcam'})")
+        t0 = time.monotonic()
+        smooth: dict[str, float] = {}
+        try:
+            while self.camera_on and not self._stop.is_set():
+                frame = cam.read()
+                if frame is None:
+                    time.sleep(0.05)
+                    continue
+                now = time.monotonic()
+                found = tracker.detect(frame, now - t0)
+                self._solver.mirror = self.settings["mirror"]
+                values = {}
+                if found:
+                    m = FaceSolver.measure(*found, frame.shape[1], frame.shape[0])
+                    if now < self.calibrating_until or self._solver.neutral is None:
+                        self._solver.add_calibration(m)
+                    values = self._solver.solve(m)
+                    a = 1.0 - 0.9 * float(self.settings["face"]["smoothing"])
+                    for k, v in values.items():
+                        smooth[k] = v if k not in smooth else smooth[k] + a * (v - smooth[k])
+                    with self._lock:
+                        self.face_raw = dict(smooth)
+                        self.face_found = True
+                        self.face_time = now
+                else:
+                    with self._lock:
+                        self.face_found = False
+                shown = cv2.flip(frame, 1) if self.settings["mirror"] else frame
+                if found:
+                    lms = found[0]
+                    if self.settings["mirror"]:
+                        lms = [type("L", (), {"x": 1 - p.x, "y": p.y})() for p in lms]
+                    _draw_points(shown, lms)
+                scale = 480 / max(shown.shape[1], 1)
+                small = cv2.resize(shown, (480, int(shown.shape[0] * scale)))
+                ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                if ok:
+                    with self.frame_cond:
+                        self.camera_jpeg = buf.tobytes()
+                        self.camera_seq += 1
+                        self.frame_cond.notify_all()
+        finally:
+            cam.close()
+            tracker.close()
+            with self._lock:
+                self.face_found = False
+                self.camera_jpeg = None
+            self.log("Camera off")
+
+    # ------------------------------------------------------------ audio
+    def set_mic(self, on: bool):
+        if on and not self.mic_on:
+            file = self.camera_source if isinstance(self.camera_source, (str, Path)) else None
+            self._audio = AudioInput(self._on_audio, file=file)
+            try:
+                self._audio.start()
+            except Exception as exc:
+                self.mic_error = (f"{exc}. Install the microphone extra: uv sync --extra studio"
+                                  if isinstance(exc, ImportError) else str(exc))
+                self.log(f"Microphone: {self.mic_error}", "error")
+                return
+            self.mic_on, self.mic_error = True, ""
+            self.mic_name = self._audio.name
+            self.log(f"Microphone on ({self.mic_name})")
+            threading.Thread(target=self._viseme_loop, daemon=True, name="visemes").start()
+        elif not on and self.mic_on:
+            self.mic_on = False
+            self._audio.close()
+            self.mic_db = -90.0
+            self.live_viseme = "Neutral"
+            self.log("Microphone off")
+
+    def _on_audio(self, block: np.ndarray):
+        n = len(block)
+        self._ring = np.concatenate([self._ring[n:], block])
+        self.mic_db = float(20 * np.log10(np.sqrt(np.mean(block ** 2)) + 1e-9))
+        if self._audio_rec is not None:
+            self._audio_rec.append(block)
+
+    def _viseme_loop(self):
+        gate = lambda: float(self.settings["lipsync"]["gate_db"])
+        while self.mic_on and not self._stop.is_set():
+            time.sleep(0.04)
+            x = self._ring.copy()
+            last = x[-int(0.06 * SR):]
+            if 20 * np.log10(np.sqrt(np.mean(last ** 2)) + 1e-9) < gate():
+                v = "Neutral"
+            else:
+                labels = classify(features(x[-int(0.5 * SR):]), silence_db=gate())
+                tail = labels[-6:] or ["Neutral"]
+                v = max(set(tail), key=tail.count)
+            self.live_viseme = v
+            if self.state == "recording":
+                self._live_visemes.append((time.monotonic() - self.rec_start, v))
+
+    # ------------------------------------------------------------ controls
+    def set_setting(self, path: str, value):
+        """``set_setting("face.head_turn", 0.5)``."""
+        node = self.settings
+        keys = path.split(".")
+        for k in keys[:-1]:
+            node = node[k]
+        if keys[-1] not in node:
+            raise KeyError(path)
+        old = node[keys[-1]]
+        node[keys[-1]] = type(old)(value) if not isinstance(old, bool) else bool(value)
+        self.call(self._apply_settings)
+
+    def trigger(self, swap_set: str, option: int | None):
+        """Show option ``option`` of a swap set (``None``: its default)."""
+        with self._lock:
+            if option is None or self.triggers.get(swap_set) == option:
+                self.triggers.pop(swap_set, None)
+            else:
+                self.triggers[swap_set] = int(option)
+
+    def drag(self, limb: str, x: float | None, y: float | None, phase: str = "move"):
+        """Dragger: ``x, y`` are 0..1 across the preview image (y down)."""
+        def run(p: Puppet):
+            if limb not in p.limbs:
+                return
+            if phase == "end":
+                d = self.drags.get(limb)
+                if d and not self.settings["dragger"]["hold"]:
+                    start = d[0].copy()
+                    end = p.to_rest(p.limb_rest_end(limb))[:2]
+                    self.drags[limb] = [start, True, (time.monotonic(), start, end)]
+                return
+            if phase == "release":
+                self.drags.pop(limb, None)
+                return
+            scene = self._image_to_scene(x, y)
+            self.drags[limb] = [p.to_rest(scene)[:2], True, None]
+        self.call(run)
+
+    def _image_to_scene(self, x, y):
+        w = h = self._frame_units
+        return np.array([(x - 0.5) * w, (0.5 - y) * h, 0.0])
+
+    # ------------------------------------------------------------ record / play
+    def record(self):
+        if self.state != "live":
+            return
+        n = int(self.settings["countdown"])
+        if n > 0:
+            self.state = "countdown"
+            self.countdown_end = time.monotonic() + n
+        else:
+            self._begin_recording()
+
+    def _begin_recording(self):
+        self._rows = []
+        self._live_visemes = []
+        self._audio_rec = [] if self.mic_on else None
+        self.rec_start = time.monotonic()
+        self.state = "recording"
+        self.log("Recording")
+
+    def stop(self):
+        if self.state == "countdown":
+            self.state = "live"
+        elif self.state == "recording":
+            self.state = "live"
+            audio, self._audio_rec = self._audio_rec, None
+            rows, self._rows = self._rows, []
+            threading.Thread(target=self._save_take, args=(rows, audio, list(self._live_visemes)),
+                             daemon=True).start()
+        elif self.state == "playing":
+            self.call(lambda p: (p.stop(), None))
+            self.playing = None
+            self.state = "live"
+
+    def play(self, name: str, loop: bool = False):
+        info = self.take_files(name)
+        motion = MotionTrack.load(info["motion"])
+        vis = VisemeTrack.load(info["visemes"]) if info.get("visemes") else None
+
+        def run(p: Puppet):
+            p.reset_pose()
+            p.swaps.clear()
+            p.perform(lipsync=vis, motion=motion, loop=loop)
+        self.call(run)
+        self.playing = {"name": name, "start": time.monotonic(),
+                        "duration": max(motion.duration, vis.duration if vis else 0), "loop": loop}
+        self.state = "playing"
+
+    def _sample_loop(self):
+        period = 1.0 / RECORD_RATE
+        nxt = time.monotonic()
+        while not self._stop.is_set():
+            nxt += period
+            time.sleep(max(0.0, nxt - time.monotonic()))
+            if self.state == "countdown" and time.monotonic() >= self.countdown_end:
+                self._begin_recording()
+            if self.state == "playing" and self.playing and not self.playing["loop"]:
+                if time.monotonic() - self.playing["start"] > self.playing["duration"] + 0.2:
+                    self.playing = None
+                    self.state = "live"
+            if self.state != "recording":
+                continue
+            t = time.monotonic() - self.rec_start
+            row = {"t": t}
+            arm = self.settings["arm"]
+            with self._lock:
+                face = dict(self.face_raw) if self.face_found else {}
+                drags = {k: (v[0].copy(), v[1]) for k, v in self.drags.items()}
+                trig = dict(self.triggers)
+            groups = [("face", FACE), ("eyebrows", BROWS), ("gaze", GAZE),
+                      ("blink", BLINK), ("mouth", MOUTH)]
+            for g, chans in groups:
+                if arm[g]:
+                    row.update({k: face[k] for k in chans if k in face})
+            if arm["dragger"]:
+                row["drags"] = drags
+            if arm["triggers"]:
+                row["triggers"] = trig
+            self._rows.append(row)
+
+    def _save_take(self, rows, audio, live_visemes):
+        try:
+            name = self._new_take_name()
+            stem = _safe_stem(name)
+            if not rows:
+                self.log("Nothing recorded", "error")
+                return
+            times = np.array([r["t"] for r in rows])
+            chans: dict[str, list] = {}
+            names = sorted({k for r in rows for k in r if k not in ("t", "drags", "triggers")})
+            last = {}
+            for k in names:  # hold the last value through tracking dropouts
+                col = []
+                for r in rows:
+                    v = r.get(k, last.get(k, getattr(Pose(), k)))
+                    last[k] = v
+                    col.append(v)
+                chans[k] = col
+            limbs = sorted({k for r in rows for k in r.get("drags", {})})
+            for limb in limbs:
+                xs, ys, on = [], [], []
+                prev = None
+                for r in rows:
+                    d = r.get("drags", {}).get(limb)
+                    if d is not None:
+                        prev = d[0]
+                    p = prev if prev is not None else np.zeros(2)
+                    xs.append(float(p[0]))
+                    ys.append(float(p[1]))
+                    on.append(1.0 if d is not None else 0.0)
+                chans[f"limb.{limb}.x"], chans[f"limb.{limb}.y"], chans[f"limb.{limb}.on"] = xs, ys, on
+            sets = sorted({k for r in rows for k in r.get("triggers", {})}
+                          | ({k for k in self.puppet_info.get("swap_sets", {})}
+                             if any("triggers" in r for r in rows) else set()))
+            for s_ in sets:
+                vals = [r.get("triggers", {}).get(s_) for r in rows]
+                if any(v is not None for v in vals):
+                    chans[f"swap.{s_}"] = [-1.0 if v is None else float(v) for v in vals]
+            meta = {"name": name, "puppet": self.puppet_path.name,
+                    "recorded": time.strftime("%Y-%m-%d %H:%M:%S"), "fps": RECORD_RATE,
+                    "settings": deepcopy(self.settings),
+                    "swap_options": self.puppet_info.get("swap_sets", {}), "source": "manim-puppet studio"}
+            track = MotionTrack(times, chans, meta)
+            track.save(self.takes_dir / f"{stem}.motion.json")
+            if audio:
+                x = np.concatenate(audio)
+                wav = self.takes_dir / f"{stem}.wav"
+                write_wav(wav, x)
+                if self.settings["arm"]["lipsync"] and self.settings["lipsync"]["enabled"]:
+                    self.log(f"{name}: computing lip sync from the recorded audio")
+                    vis = lipsync(wav)
+                    vis.meta["take"] = name
+                    vis.save(self.takes_dir / f"{stem}.visemes.json")
+            elif live_visemes and self.settings["arm"]["lipsync"]:
+                VisemeTrack(live_visemes, duration=float(times[-1])).save(
+                    self.takes_dir / f"{stem}.visemes.json")
+            self.last_take = stem
+            self.log(f"Saved {name} ({times[-1]:.1f} s)")
+        except Exception as exc:  # pragma: no cover - reported in the UI
+            self.log(f"Could not save the take: {exc}", "error")
+
+    def _new_take_name(self):
+        nums = [int(m.group(1)) for f in self.takes_dir.glob("take-*.motion.json")
+                if (m := re.match(r"take-(\d+)\.motion\.json$", f.name))]
+        return f"Take {max(nums, default=0) + 1}"
+
+    # ------------------------------------------------------------ takes
+    def take_files(self, stem: str) -> dict:
+        stem = _safe_stem(stem)
+        motion = self.takes_dir / f"{stem}.motion.json"
+        if not motion.exists():
+            raise KeyError(stem)
+        out = {"motion": motion}
+        for k, suf in (("audio", ".wav"), ("visemes", ".visemes.json")):
+            f = self.takes_dir / f"{stem}{suf}"
+            if f.exists():
+                out[k] = f
+        return out
+
+    def takes(self) -> list[dict]:
+        out = []
+        for f in sorted(self.takes_dir.glob("*.motion.json"), key=lambda f: f.stat().st_mtime):
+            stem = f.name[:-len(".motion.json")]
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            meta = d.get("meta", {})
+            chans = list(d.get("channels", {}))
+            kinds = []
+            if any(c in chans for c in FACE):
+                kinds.append("face")
+            if any(c in chans for c in BROWS + GAZE + BLINK):
+                kinds.append("eyes")
+            if any(c.startswith("limb.") for c in chans):
+                kinds.append("dragger")
+            if any(c.startswith("swap.") for c in chans):
+                kinds.append("triggers")
+            files = self.take_files(stem)
+            if "visemes" in files:
+                kinds.append("lip sync")
+            frames = d.get("frames", [])
+            out.append({"id": stem, "name": meta.get("name", stem),
+                        "duration": float(frames[-1][0]) if frames else 0.0,
+                        "recorded": meta.get("recorded", ""), "kinds": kinds,
+                        "audio": "audio" in files})
+        return out
+
+    def delete_take(self, stem: str):
+        for f in self.take_files(stem).values():
+            f.unlink(missing_ok=True)
+        self.log(f"Deleted {stem}")
+
+    def rename_take(self, stem: str, name: str):
+        f = self.take_files(stem)["motion"]
+        d = json.loads(f.read_text())
+        d.setdefault("meta", {})["name"] = name.strip()[:80] or stem
+        f.write_text(json.dumps(d))
+
+    def take_code(self, stem: str) -> str:
+        files = self.take_files(stem)
+        base = self.puppet_path.parent
+        inside = all(Path(f).is_relative_to(base) for f in files.values())
+        rel = lambda p: Path(p).relative_to(base).as_posix() if inside else Path(p).as_posix()
+        meta = json.loads(files["motion"].read_text()).get("meta", {})
+        info = next(t for t in self.takes() if t["id"] == stem)
+        var = re.sub(r"\W", "_", self.puppet_path.name.split(".")[0].lower()) or "puppet"
+        lines = [
+            "from manim import *",
+            "from manim_puppet import *",
+            "",
+            "",
+            f"class {re.sub(r'[^A-Za-z0-9]', '', info['name'].title()) or 'Take'}(Scene):",
+            "    def construct(self):",
+            f'        {var} = Puppet("{rel(self.puppet_path)}")',
+        ]
+        rec = meta.get("settings")
+        if rec:
+            # what the studio showed while recording (Save settings to puppet makes these the default)
+            st = {k: round(float(v), 3) for k, v in self._strength_table(rec).items()}
+            lim = {k: round(float(v), 3) for k, v in rec.get("limits", {}).items()}
+            lines.append(f"        {var}.set_strength({', '.join(f'{k}={v:g}' for k, v in st.items())})")
+            if lim:
+                lines.append(f"        {var}.set_limits({', '.join(f'{k}={v:g}' for k, v in lim.items())})")
+        lines.append(f"        self.add({var})")
+        if "audio" in files:
+            lines.append(f'        self.add_sound("{rel(files["audio"])}")')
+        args = [f'motion=MotionTrack.load("{rel(files["motion"])}")']
+        if "visemes" in files:
+            args.append(f'lipsync=VisemeTrack.load("{rel(files["visemes"])}")')
+        lines.append(f"        {var}.perform({', '.join(args)})")
+        lines.append(f"        self.wait({info['duration']:.2f})")
+        if inside:
+            lines.insert(0, f"# Paths are relative to {base.name}/: render from that folder.")
+        return "\n".join(lines) + "\n"
+
+    def save_settings_to_puppet(self) -> Path:
+        """Write strengths, limits, turner and breathing to the puppet's ``.toml``."""
+        if self.puppet_path.suffix.lower() != ".toml":
+            raise ValueError("the puppet is an .svg: create a .toml puppet file to save settings")
+        s = self.settings
+        update_toml_tables(self.puppet_path, {
+            "strength": self._strength_table(),
+            "limits": {k: float(v) for k, v in s["limits"].items()},
+            "ranges": {**self._ranges_extra(), "parallax": float(s["turner"]["parallax"]),
+                       "view_threshold": float(s["turner"]["view_threshold"]),
+                       "breathe": float(s["breathe"]["depth"])},
+            "breathe": {**self._breathe_extra(), "enabled": bool(s["breathe"]["enabled"]),
+                        "rate": float(s["breathe"]["rate"])},
+            "body": {k: round(float(v), 4) for k, v in s["body"].items()},
+        })
+        self.log(f"Saved settings to {self.puppet_path.name}")
+        return self.puppet_path
+
+    def _ranges_extra(self):
+        return {k: v for k, v in self._config.get("ranges", {}).items()
+                if k not in ("parallax", "view_threshold", "breathe")}
+
+    def _breathe_extra(self):
+        return {k: v for k, v in self._config.get("breathe", {}).items() if k not in ("enabled", "rate")}
+
+    def _strength_table(self, settings: dict | None = None) -> dict:
+        settings = settings or self.settings
+        f, g = settings["face"], settings["gaze"]
+        on = 1.0 if f["enabled"] else 0.0
+        go = 1.0 if g["enabled"] else 0.0
+        return {"head_x": f["head_position"] * on, "head_y": f["head_position"] * on,
+                "head_tilt": f["head_tilt"] * on, "head_turn": f["head_turn"] * on,
+                "head_nod": f["head_nod"] * on, "head_scale": f["head_scale"] * on,
+                "brow_left": f["eyebrows"] * on, "brow_right": f["eyebrows"] * on,
+                "brow_angle_left": f["eyebrows"] * on, "brow_angle_right": f["eyebrows"] * on,
+                "gaze_x": g["strength"] * go, "gaze_y": g["strength"] * go}
+
+    # ------------------------------------------------------------ render thread
+    def _apply_settings(self, p: Puppet):
+        s = self.settings
+        p.strength.update(self._strength_table())
+        p.limits.update({k: float(v) for k, v in s["limits"].items()})
+        p.ranges["parallax"] = float(s["turner"]["parallax"])
+        p.ranges["view_threshold"] = float(s["turner"]["view_threshold"])
+        p.breathing(bool(s["breathe"]["enabled"]), rate=float(s["breathe"]["rate"]),
+                    depth=float(s["breathe"]["depth"]))
+        p.auto_blink(bool(s["blink"]["auto"]))
+        p.body.update({k: float(v) for k, v in s["body"].items()})
+
+    def _load_settings_from(self, p: Puppet):
+        s = self.settings
+        st = p.strength
+        s["face"]["head_position"] = float(st.get("head_x", 1.0))
+        s["face"]["head_tilt"] = float(st.get("head_tilt", 1.0))
+        s["face"]["head_turn"] = float(st.get("head_turn", 1.0))
+        s["face"]["head_nod"] = float(st.get("head_nod", 1.0))
+        s["face"]["head_scale"] = float(st.get("head_scale", 1.0))
+        s["face"]["eyebrows"] = float(st.get("brow_left", 1.0))
+        s["gaze"]["strength"] = float(st.get("gaze_x", 1.0))
+        for k in s["limits"]:
+            if p.limits.get(k) is not None:
+                s["limits"][k] = float(p.limits[k])
+        s["turner"]["parallax"] = float(p.ranges["parallax"])
+        s["turner"]["view_threshold"] = float(p.ranges["view_threshold"])
+        s["breathe"]["enabled"] = bool(p._breathing or "breathe" not in self._config)
+        s["breathe"]["rate"] = float(p.breath_rate)
+        s["breathe"]["depth"] = float(p.ranges["breathe"])
+        s["body"].update({k: float(v) for k, v in p.body.items()})
+
+    def _render_loop(self):
+        self.puppet_error = ""
+        try:
+            from manim import ManimColor
+
+            p = Puppet(self.puppet_path)
+            self._config = p.config
+            p.scale_to_fit_height(7.2).move_to([0, 0, 0])
+            self._frame_units = 8.0
+            cam = _fast_camera_class()(pixel_width=self.size, pixel_height=self.size, frame_width=8.0,
+                         frame_height=8.0, background_color=ManimColor("#3a3d42"))
+            self._load_settings_from(p)
+            self._apply_settings(p)
+            p.clear_updaters()
+            self.puppet_info = {
+                "name": self.puppet_path.name.split(".")[0],
+                "limbs": list(p.limbs),
+                "swap_sets": {n: p.swap_options(n) for n in
+                              sorted(p.swap_sets, key=lambda n: p.nodes[p.swap_sets[n]].name)},
+                "swap_names": {n: p.nodes[k].name for n, k in p.swap_sets.items()},
+                "visemes": list(p.visemes), "views": [p.nodes[k].name for _, k in p.views.values()],
+                "breathing": bool(p._breath),
+            }
+        except Exception as exc:
+            self.puppet_error = f"could not load the puppet: {exc}"
+            self._ready.set()
+            return
+        self._ready.set()
+        last = time.monotonic()
+        frame_t = 1.0 / PREVIEW_FPS
+        while not self._stop.is_set():
+            t0 = time.monotonic()
+            while True:
+                try:
+                    self._cmds.get_nowait()(p)
+                except queue.Empty:
+                    break
+                except Exception as exc:
+                    self.log(str(exc), "error")
+            now = time.monotonic()
+            dt, last = now - last, now
+            try:
+                self._pose_live(p, now)
+                p._tick(dt)
+                self._publish(p, cam)
+            except Exception as exc:  # keep the studio alive
+                self.log(f"render: {exc}", "error")
+                time.sleep(0.2)
+            self.render_ms = (time.monotonic() - t0) * 1000
+            time.sleep(max(0.0, frame_t - (time.monotonic() - t0)))
+
+    def _pose_live(self, p: Puppet, now: float):
+        if self.state == "playing":
+            return
+        s = self.settings
+        with self._lock:
+            face = dict(self.face_raw) if self.face_found else {}
+            drags = dict(self.drags)
+            trig = dict(self.triggers)
+        pose = Pose()
+        vals = {}
+        if face:
+            if s["face"]["enabled"]:
+                vals.update({k: face[k] for k in FACE + BROWS if k in face})
+            if s["gaze"]["enabled"]:
+                vals.update({k: face[k] for k in GAZE if k in face})
+            if s["blink"]["camera"]:
+                vals.update({k: face[k] for k in BLINK if k in face})
+            vals.update({k: face[k] for k in MOUTH if k in face})
+        pose.update(p.strengthen(vals))
+        talking = self.mic_on and s["lipsync"]["enabled"] and self.live_viseme != "Neutral"
+        pose.viseme = self.live_viseme if talking else (
+            None if face else ("Neutral" if self.mic_on else None))
+        p.pose = pose
+        # dragger: pin dragged limbs, ease released ones back to rest
+        targets = {}
+        for limb, (pt, active, ret) in drags.items():
+            if ret is not None:
+                t0, a, b = ret
+                u = min(1.0, (now - t0) / 0.35)
+                if u >= 1.0:
+                    with self._lock:
+                        self.drags.pop(limb, None)
+                    continue
+                u = u * u * (3 - 2 * u)
+                pt = a + (b - a) * u
+                with self._lock:
+                    if limb in self.drags:
+                        self.drags[limb][0] = pt
+            targets[limb] = p.to_scene(pt)
+        p.limb_targets = targets
+        for n, key in p.swap_sets.items():
+            i = trig.get(n)
+            opts = [c for c in p.nodes[key].children if c not in p._handle_keys]
+            if i is None or not 0 <= i < len(opts):
+                p.swaps.pop(key, None)
+            else:
+                p.swaps[key] = opts[i]
+
+    def _publish(self, p: Puppet, cam):
+        from PIL import Image
+
+        cam.reset()
+        cam.capture_mobject(p)
+        img = Image.fromarray(cam.pixel_array[:, :, :3])
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=82)
+        to_img = lambda q: [float(q[0]) / self._frame_units + 0.5, 0.5 - float(q[1]) / self._frame_units]
+        handles = {limb: {"end": to_img(e), "rest": to_img(r)}
+                   for limb, (e, r) in p.limb_ends_fast().items()}
+        with self.frame_cond:
+            self.puppet_jpeg = buf.getvalue()
+            self.puppet_seq += 1
+            self.handles = handles
+            self.frame_cond.notify_all()
+
+    # ------------------------------------------------------------ status
+    def status(self) -> dict:
+        now = time.monotonic()
+        rec_t = now - self.rec_start if self.state == "recording" else 0.0
+        play = None
+        if self.state == "playing" and self.playing:
+            pos = now - self.playing["start"]
+            if self.playing["loop"] and self.playing["duration"] > 0:
+                pos %= self.playing["duration"]
+            play = {**self.playing, "position": pos}
+        with self._lock:
+            face = {k: round(v, 3) for k, v in self.face_raw.items()} if self.face_found else {}
+        return {
+            "state": self.state,
+            "countdown": max(0.0, self.countdown_end - now) if self.state == "countdown" else 0,
+            "recording_time": rec_t,
+            "playing": play,
+            "camera": {"on": self.camera_on, "error": self.camera_error,
+                       "face": self.face_found, "calibrating": now < self.calibrating_until,
+                       "values": face},
+            "mic": {"on": self.mic_on, "error": self.mic_error, "name": self.mic_name,
+                    "db": round(self.mic_db, 1), "viseme": self.live_viseme},
+            "settings": self.settings,
+            "triggers": dict(self.triggers),
+            "drags": [k for k, v in self.drags.items() if v[2] is None],
+            "handles": self.handles,
+            "puppet": self.puppet_info,
+            "trigger_keys": TRIGGER_KEYS,
+            "render_ms": round(self.render_ms, 1),
+            "messages": list(self.messages)[-8:],
+            "last_take": self.last_take,
+        }
+
+
+def _draw_points(frame, landmarks):
+    """Character Animator-style tracking dots on the camera image."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    for i in range(0, len(landmarks), 6):
+        lm = landmarks[i]
+        cv2.circle(frame, (int(lm.x * w), int(lm.y * h)), 1, (80, 200, 255), -1, cv2.LINE_AA)
+    for i in (1, 33, 263, 61, 291, 105, 334, 468, 473):
+        if i < len(landmarks):
+            lm = landmarks[i]
+            cv2.circle(frame, (int(lm.x * w), int(lm.y * h)), 4, (0, 90, 255), -1, cv2.LINE_AA)

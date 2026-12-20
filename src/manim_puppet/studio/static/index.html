@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>manim-puppet studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/studio.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">◐</span> manim-puppet <b>studio</b></div>
+  <div class="puppet-name" id="puppetName">…</div>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">Live</span></div>
+  <div class="spacer"></div>
+  <button id="saveSettings" title="Write the Properties below into the puppet's .toml file">Save settings to puppet</button>
+  <button id="helpBtn" class="ghost" title="Keyboard shortcuts">?</button>
+</header>
+
+<main>
+  <section class="panel scene">
+    <div class="panel-title">Scene <span class="hint">drag a hand to move the arm</span></div>
+    <div class="stage" id="stage">
+      <img id="puppetImg" src="/stream/puppet" alt="live puppet" draggable="false">
+      <canvas id="overlay"></canvas>
+      <div class="countdown" id="countdown"></div>
+      <div class="rec-badge" id="recBadge">● REC <span id="recTime">0:00.0</span></div>
+    </div>
+    <div class="transport">
+      <button id="recordBtn" class="record" title="Record (R)"><span class="rec-dot"></span>Record</button>
+      <button id="stopBtn" title="Stop (Space / Esc)">■ Stop</button>
+      <label class="small">Countdown
+        <select id="countdown_sel" data-setting="countdown">
+          <option value="0">Off</option><option value="3">3 s</option><option value="5">5 s</option>
+        </select>
+      </label>
+      <div class="arm" id="armChips" title="Behaviours recorded into the take"></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="panel">
+      <div class="panel-title">Camera &amp; Microphone</div>
+      <div class="camera">
+        <img id="cameraImg" src="/stream/camera" alt="camera">
+        <div class="camera-msg" id="cameraMsg">Camera off</div>
+        <div class="face-flag" id="faceFlag"></div>
+      </div>
+      <div class="row buttons">
+        <button id="camBtn" class="toggle">Camera</button>
+        <button id="micBtn" class="toggle">Microphone</button>
+        <button id="restBtn" title="Look straight at the camera with a neutral face">Set Rest Pose</button>
+        <label class="small check"><input type="checkbox" data-setting="mirror"> Mirror</label>
+      </div>
+      <div class="row meter-row">
+        <div class="meter"><div class="meter-fill" id="meter"></div><div class="meter-gate" id="meterGate"></div></div>
+        <div class="viseme" id="viseme">Neutral</div>
+      </div>
+      <div class="small muted" id="micName"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">Triggers <span class="hint">keys or click; again to go back</span></div>
+      <div id="triggers" class="triggers"></div>
+    </section>
+
+    <section class="panel props">
+      <div class="panel-title">Properties</div>
+      <div id="props"></div>
+    </section>
+  </aside>
+
+  <section class="panel takes">
+    <div class="panel-title">Takes <span class="hint" id="takesDir"></span></div>
+    <div class="progress" id="progress"><div id="progressFill"></div></div>
+    <div id="takeList" class="take-list"></div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<dialog id="codeDlg">
+  <div class="dlg-title">Use this take in Manim</div>
+  <pre id="codeText"></pre>
+  <div class="row"><button id="copyCode">Copy</button><button id="closeCode" class="ghost">Close</button></div>
+</dialog>
+
+<dialog id="helpDlg">
+  <div class="dlg-title">Keyboard</div>
+  <table class="keys">
+    <tr><td><kbd>R</kbd></td><td>Record (with countdown)</td></tr>
+    <tr><td><kbd>Space</kbd> / <kbd>Esc</kbd></td><td>Stop recording or playback; Space plays the selected take</td></tr>
+    <tr><td><kbd>P</kbd></td><td>Set rest pose</td></tr>
+    <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>Q</kbd>…</td><td>Triggers (see the Triggers panel)</td></tr>
+    <tr><td>Drag a hand</td><td>Dragger: moves the arm with IK. Double-click a held hand to let go.</td></tr>
+  </table>
+  <div class="row"><button id="closeHelp" class="ghost">Close</button></div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

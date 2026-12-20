@@ -1,0 +1,34 @@
+# Optional puppet file. Everything here is optional: with plain Character
+# Animator layer names, the .svg alone is enough.
+svg = "blob.svg"
+height = 6.5
+
+# role -> layer name, when your names differ from the defaults
+[layers]
+# head = "Noggin"
+# left_pupil = "L Iris"
+
+# viseme -> layer name inside the mouth group
+[visemes]
+# Aa = "mouth-open-wide"
+
+# extra layer names to treat as hidden handles/markers
+handles = []
+
+# how far features move (fractions of head height)
+[ranges]
+brow = 0.06
+parallax = 0.06
+
+# mesh deformation (limbs drawn as one shape bend automatically; see README)
+[deform]
+# layers = ["Body"]
+sticks = true
+resolution = 48
+
+# custom IK chains (arms and legs are found automatically)
+# [limbs.tail]
+# segments = ["Tail 1", "Tail 2", "Tail 3"]
+# joints   = ["Tail Root", "Tail Mid1", "Tail Mid2"]   # handle names (or omit: layer pivots)
+# effector = "Tail Tip"
+# bend = 1

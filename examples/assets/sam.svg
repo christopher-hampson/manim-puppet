@@ -1,0 +1,375 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 1060" width="600" height="1060">
+<defs><radialGradient id="cheek"><stop offset="0" stop-color="#f28b82" stop-opacity="0.55"/><stop offset="1" stop-color="#f28b82" stop-opacity="0"/></radialGradient></defs>
+<g id="Sam" data-name="Sam">
+<g id="Body" data-name="Body">
+<g id="Legs" data-name="Legs">
+<path d="M178 770 L294 770 L274 1010 L186 1010 Z" fill="#3d4a57"/>
+<path d="M306 770 L422 770 L414 1010 L326 1010 Z" fill="#3d4a57"/>
+<path d="M176 1004 L282 1004 C290 1004 296 1012 296 1022 L296 1032 L150 1032 C150 1014 160 1004 176 1004 Z" fill="#e9603f"/><path d="M150 1032 L296 1032 L296 1044 L150 1044 Z" fill="#f6f6f6"/><path d="M318 1004 L424 1004 C440 1004 450 1014 450 1032 L304 1032 L304 1022 C304 1012 310 1004 318 1004 Z" fill="#e9603f"/><path d="M304 1032 L450 1032 L450 1044 L304 1044 Z" fill="#f6f6f6"/>
+</g>
+<g id="Jacket" data-name="Jacket">
+<path d="M300 438 C360 438 404 448 420 472 C440 500 432 560 422 620 C416 680 420 730 428 778 L172 778 C180 730 184 680 178 620 C168 560 160 500 180 472 C196 448 240 438 300 438 Z" fill="#2a9d8f"/>
+<path d="M262 440 L338 440 L326 560 L300 640 L274 560 Z" fill="#f4f1ea"/>
+<path d="M268 440 Q300 476 332 440" fill="none" stroke="#d8d2c4" stroke-width="7" stroke-linecap="round"/>
+<path d="M196.0 696.0 L252.0 696.0 A6.0 6.0 0 0 0 252.0 684.0 L196.0 684.0 A6.0 6.0 0 0 0 196.0 696.0 Z" fill="#22867a"/><path d="M348.0 696.0 L404.0 696.0 A6.0 6.0 0 0 0 404.0 684.0 L348.0 684.0 A6.0 6.0 0 0 0 348.0 696.0 Z" fill="#22867a"/>
+</g>
+<g id="Lapel" data-name="Lapel">
+<path d="M262 442 L300 640 L246 560 L262 528 L238 500 Z" fill="#5cbdb1"/>
+<path d="M338 442 L300 640 L354 560 L338 528 L362 500 Z" fill="#5cbdb1"/>
+</g>
+<g id="Right_Arm" data-name="Right Arm">
+<g id="Right_Upper_Arm" data-name="Right Upper Arm">
+<path d="M153.4 476.7 L133.4 600.7 A33.0 33.0 0 0 0 198.6 611.3 L218.6 487.3 A33.0 33.0 0 0 0 153.4 476.7 Z" fill="#25907f"/>
+</g>
+<g id="Right_Forearm" data-name="Right Forearm">
+<path d="M138.2 597.8 L102.2 719.8 A29.0 29.0 0 0 0 157.8 736.2 L193.8 614.2 A29.0 29.0 0 0 0 138.2 597.8 Z" fill="#25907f"/>
+<path d="M110.3 699.3 L106.9 710.8 A27.0 27.0 0 0 0 158.7 726.1 L162.1 714.5 A27.0 27.0 0 0 0 110.3 699.3 Z" fill="#22867a"/>
+</g>
+<g id="Right_Hand" data-name="Right Hand">
+<g id="Open" data-name="Open">
+<path d="M99.2 753.9 L90.0 779.8 A8.0 8.0 0 0 0 105.0 785.2 L114.2 759.3 A8.0 8.0 0 0 0 99.2 753.9 Z" fill="#f5c9a0"/><path d="M108.2 756.9 L99.1 786.0 A8.0 8.0 0 0 0 114.3 790.8 L123.5 761.7 A8.0 8.0 0 0 0 108.2 756.9 Z" fill="#f5c9a0"/><path d="M117.2 759.8 L109.1 789.2 A8.0 8.0 0 0 0 124.5 793.5 L132.6 764.1 A8.0 8.0 0 0 0 117.2 759.8 Z" fill="#f5c9a0"/><path d="M126.3 762.8 L119.9 789.6 A8.0 8.0 0 0 0 135.5 793.3 L141.8 766.5 A8.0 8.0 0 0 0 126.3 762.8 Z" fill="#f5c9a0"/>
+<ellipse cx="122.6" cy="752.9" rx="27.0" ry="25.0" fill="#f5c9a0"/>
+<path d="M129.3 754.2 L138.4 779.8 A9.0 9.0 0 0 0 155.4 773.8 L146.2 748.1 A9.0 9.0 0 0 0 129.3 754.2 Z" fill="#f5c9a0"/>
+</g>
+<g id="Fist" data-name="Fist" data-hidden="1">
+<ellipse cx="122.6" cy="752.9" rx="26.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M111.7 758.1 L107.8 771.5" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M121.3 760.9 L117.4 774.3" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M130.9 763.7 L127.0 777.2" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/>
+<path d="M132.0 742.8 L117.3 757.2 A9.0 9.0 0 0 0 130.0 770.1 L144.6 755.6 A9.0 9.0 0 0 0 132.0 742.8 Z" fill="#e5ad80"/>
+</g>
+<g id="Point" data-name="Point" data-hidden="1">
+<ellipse cx="122.6" cy="752.9" rx="26.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M105.9 756.6 L89.7 818.6 A9.0 9.0 0 0 0 107.1 823.1 L123.3 761.2 A9.0 9.0 0 0 0 105.9 756.6 Z" fill="#f5c9a0"/>
+<path d="M111.7 758.1 L107.8 771.5" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M121.3 760.9 L117.4 774.3" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M130.9 763.7 L127.0 777.2" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/>
+<path d="M132.0 742.8 L117.3 757.2 A9.0 9.0 0 0 0 130.0 770.1 L144.6 755.6 A9.0 9.0 0 0 0 132.0 742.8 Z" fill="#e5ad80"/>
+</g>
+</g>
+<circle id="Right_Shoulder" data-name="Right Shoulder" cx="186.0" cy="482.0" r="5" fill="#ff00ff"/>
+<circle id="Right_Elbow" data-name="Right Elbow" cx="166.0" cy="606.0" r="5" fill="#ff00ff"/>
+<circle id="Right_Wrist" data-name="Right Wrist" cx="130.0" cy="728.0" r="5" fill="#ff00ff"/>
+</g>
+<g id="Left_Arm" data-name="Left Arm">
+<g id="Left_Upper_Arm" data-name="Left Upper Arm">
+<path d="M381.4 487.3 L401.4 611.3 A33.0 33.0 0 0 0 466.6 600.7 L446.6 476.7 A33.0 33.0 0 0 0 381.4 487.3 Z" fill="#25907f"/>
+</g>
+<g id="Left_Forearm" data-name="Left Forearm">
+<path d="M406.2 614.2 L442.2 736.2 A29.0 29.0 0 0 0 497.8 719.8 L461.8 597.8 A29.0 29.0 0 0 0 406.2 614.2 Z" fill="#25907f"/>
+<path d="M437.9 714.5 L441.3 726.1 A27.0 27.0 0 0 0 493.1 710.8 L489.7 699.3 A27.0 27.0 0 0 0 437.9 714.5 Z" fill="#22867a"/>
+</g>
+<g id="Left_Hand" data-name="Left Hand">
+<g id="Open" data-name="Open">
+<path d="M485.8 759.3 L495.0 785.2 A8.0 8.0 0 0 0 510.0 779.8 L500.8 753.9 A8.0 8.0 0 0 0 485.8 759.3 Z" fill="#f5c9a0"/><path d="M476.5 761.7 L485.7 790.8 A8.0 8.0 0 0 0 500.9 786.0 L491.8 756.9 A8.0 8.0 0 0 0 476.5 761.7 Z" fill="#f5c9a0"/><path d="M467.4 764.1 L475.5 793.5 A8.0 8.0 0 0 0 490.9 789.2 L482.8 759.8 A8.0 8.0 0 0 0 467.4 764.1 Z" fill="#f5c9a0"/><path d="M458.2 766.5 L464.5 793.3 A8.0 8.0 0 0 0 480.1 789.6 L473.7 762.8 A8.0 8.0 0 0 0 458.2 766.5 Z" fill="#f5c9a0"/>
+<ellipse cx="477.4" cy="752.9" rx="27.0" ry="25.0" fill="#f5c9a0"/>
+<path d="M453.8 748.1 L444.6 773.8 A9.0 9.0 0 0 0 461.6 779.8 L470.7 754.2 A9.0 9.0 0 0 0 453.8 748.1 Z" fill="#f5c9a0"/>
+</g>
+<g id="Fist" data-name="Fist" data-hidden="1">
+<ellipse cx="477.4" cy="752.9" rx="26.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M488.3 758.1 L492.2 771.5" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M478.7 760.9 L482.6 774.3" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M469.1 763.7 L473.0 777.2" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/>
+<path d="M455.4 755.6 L470.0 770.1 A9.0 9.0 0 0 0 482.7 757.2 L468.0 742.8 A9.0 9.0 0 0 0 455.4 755.6 Z" fill="#e5ad80"/>
+</g>
+<g id="Point" data-name="Point" data-hidden="1">
+<ellipse cx="477.4" cy="752.9" rx="26.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M476.7 761.2 L492.9 823.1 A9.0 9.0 0 0 0 510.3 818.6 L494.1 756.6 A9.0 9.0 0 0 0 476.7 761.2 Z" fill="#f5c9a0"/>
+<path d="M488.3 758.1 L492.2 771.5" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M478.7 760.9 L482.6 774.3" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/><path d="M469.1 763.7 L473.0 777.2" fill="none" stroke="#e5ad80" stroke-width="4" stroke-linecap="round"/>
+<path d="M455.4 755.6 L470.0 770.1 A9.0 9.0 0 0 0 482.7 757.2 L468.0 742.8 A9.0 9.0 0 0 0 455.4 755.6 Z" fill="#e5ad80"/>
+</g>
+</g>
+<circle id="Left_Shoulder" data-name="Left Shoulder" cx="414.0" cy="482.0" r="5" fill="#ff00ff"/>
+<circle id="Left_Elbow" data-name="Left Elbow" cx="434.0" cy="606.0" r="5" fill="#ff00ff"/>
+<circle id="Left_Wrist" data-name="Left Wrist" cx="470.0" cy="728.0" r="5" fill="#ff00ff"/>
+</g>
+</g>
+<g id="Head" data-name="Head">
+<circle id="Neck_Origin" data-name="Neck Origin" cx="300.0" cy="445.0" r="5" fill="#ff00ff"/>
+<g id="Neck" data-name="Neck">
+<path d="M266.0 360.0 L334.0 360.0 L334.0 455.0 Q300.0 472.0 266.0 455.0 Z" fill="#e5ad80"/>
+</g>
+<g id="Frontal" data-name="Frontal">
+<g id="Hair_Back" data-name="Hair Back">
+<path d="M154.0 280.0 C135.0 130.0 230.0 75.0 300.0 78.0 C380.0 75.0 465.0 130.0 446.0 280.0 C440.0 302.0 418.0 302.0 412.0 280.0 L188.0 280.0 C182.0 302.0 160.0 302.0 154.0 280.0 Z" fill="#2c384c"/>
+</g>
+<ellipse cx="168.0" cy="265.0" rx="20.0" ry="28.0" fill="#e5ad80"/><ellipse cx="432.0" cy="265.0" rx="20.0" ry="28.0" fill="#e5ad80"/>
+<g id="Face" data-name="Face">
+<ellipse cx="300.0" cy="260.0" rx="132.0" ry="140.0" fill="#f5c9a0"/>
+</g>
+<ellipse cx="222.0" cy="300.0" rx="26.0" ry="16.0" fill="url(#cheek)"/><ellipse cx="378.0" cy="300.0" rx="26.0" ry="16.0" fill="url(#cheek)"/>
+<g id="Right_Eye" data-name="Right Eye">
+<g id="Right_Eyeball" data-name="Right Eyeball">
+<ellipse cx="248.0" cy="252.0" rx="19.0" ry="24.0" fill="#ffffff"/>
+</g>
+<g id="Right_Pupil" data-name="Right Pupil">
+<ellipse cx="248.0" cy="254.0" rx="11.0" ry="13.0" fill="#3b2a20"/>
+<ellipse cx="252.0" cy="248.0" rx="3.5" ry="3.5" fill="#ffffff"/>
+</g>
+<g id="Right_Blink" data-name="Right Blink" data-hidden="1">
+<ellipse cx="248.0" cy="252.0" rx="22.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M229.0 254.0 Q248.0 266.0 267.0 254.0" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linecap="round"/>
+</g>
+</g>
+<g id="Left_Eye" data-name="Left Eye">
+<g id="Left_Eyeball" data-name="Left Eyeball">
+<ellipse cx="352.0" cy="252.0" rx="19.0" ry="24.0" fill="#ffffff"/>
+</g>
+<g id="Left_Pupil" data-name="Left Pupil">
+<ellipse cx="352.0" cy="254.0" rx="11.0" ry="13.0" fill="#3b2a20"/>
+<ellipse cx="356.0" cy="248.0" rx="3.5" ry="3.5" fill="#ffffff"/>
+</g>
+<g id="Left_Blink" data-name="Left Blink" data-hidden="1">
+<ellipse cx="352.0" cy="252.0" rx="22.0" ry="27.0" fill="#f5c9a0"/>
+<path d="M333.0 254.0 Q352.0 266.0 371.0 254.0" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linecap="round"/>
+</g>
+</g>
+<g id="Nose" data-name="Nose">
+<path d="M296.0 270.0 Q284.0 298.0 302.0 302.0" fill="none" stroke="#e5ad80" stroke-width="7" stroke-linecap="round"/>
+</g>
+<g id="Mouth" data-name="Mouth">
+<g id="Neutral" data-name="Neutral">
+<path d="M270.0 329.0 Q300.0 353.0 330.0 329.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Aa" data-name="Aa" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="26.0" ry="24.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="348.2" rx="14.3" ry="9.6" fill="#e57373"/>
+<path d="M281.8 320.1 L318.2 320.1 L315.6 329.0 L284.4 329.0 Z" fill="#ffffff"/>
+</g>
+<g id="D" data-name="D" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="24.0" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="342.7" rx="13.2" ry="5.6" fill="#e57373"/>
+<path d="M283.2 326.3 L316.8 326.3 L314.4 331.5 L285.6 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="Ee" data-name="Ee" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="32.0" ry="11.0" fill="#7a2e2e"/>
+<path d="M277.6 328.2 L322.4 328.2 L319.2 332.2 L280.8 332.2 Z" fill="#ffffff"/>
+</g>
+<g id="F" data-name="F" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="22.0" ry="9.0" fill="#7a2e2e"/>
+<path d="M284.6 329.4 L315.4 329.4 L313.2 332.8 L286.8 332.8 Z" fill="#ffffff"/>
+<path d="M278.0 341.0 Q300.0 351.0 322.0 341.0" fill="none" stroke="#c9605a" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="L" data-name="L" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="22.0" ry="18.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="344.9" rx="12.1" ry="7.2" fill="#e57373"/>
+<path d="M284.6 323.8 L315.4 323.8 L313.2 330.5 L286.8 330.5 Z" fill="#ffffff"/>
+</g>
+<g id="M" data-name="M" data-hidden="1">
+<path d="M276.0 337.0 L324.0 337.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Oh" data-name="Oh" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="17.0" ry="21.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="346.6" rx="9.4" ry="8.4" fill="#e57373"/>
+</g>
+<g id="R" data-name="R" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="18.0" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="342.7" rx="9.9" ry="5.6" fill="#e57373"/>
+<path d="M287.4 326.3 L312.6 326.3 L310.8 331.5 L289.2 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="S" data-name="S" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="26.0" ry="8.0" fill="#7a2e2e"/>
+<path d="M281.8 330.0 L318.2 330.0 L315.6 333.0 L284.4 333.0 Z" fill="#ffffff"/>
+</g>
+<g id="Uh" data-name="Uh" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="20.0" ry="15.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="343.2" rx="11.0" ry="6.0" fill="#e57373"/>
+</g>
+<g id="W_Oo" data-name="W-Oo" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="11.0" ry="13.0" fill="#7a2e2e"/>
+</g>
+<g id="Smile" data-name="Smile" data-hidden="1">
+<path d="M264.0 327.0 Q300.0 375.0 336.0 327.0 Q300.0 341.0 264.0 327.0 Z" fill="#7a2e2e"/>
+<path d="M274.0 331.0 L326.0 331.0 L320.0 341.0 L280.0 341.0 Z" fill="#ffffff"/>
+</g>
+<g id="Surprised" data-name="Surprised" data-hidden="1">
+<ellipse cx="300.0" cy="335.0" rx="18.0" ry="26.0" fill="#7a2e2e"/>
+<ellipse cx="300.0" cy="349.3" rx="9.9" ry="10.4" fill="#e57373"/>
+</g>
+</g>
+<g id="Hair" data-name="Hair">
+<path d="M162.0 240.0 C150.0 120.0 260.0 80.0 340.0 90.0 C420.0 100.0 450.0 160.0 440.0 240.0 C418.0 190.0 370.0 158.0 310.0 152.0 C270.0 180.0 210.0 190.0 162.0 240.0 Z" fill="#3b4a63"/>
+</g>
+<g id="Right_Eyebrow" data-name="Right Eyebrow">
+<path d="M217.9 212.0 L275.6 205.9 A7.0 7.0 0 0 0 274.1 192.0 L216.4 198.1 A7.0 7.0 0 0 0 217.9 212.0 Z" fill="#3b4a63"/>
+</g>
+<g id="Left_Eyebrow" data-name="Left Eyebrow">
+<path d="M324.4 205.9 L382.1 212.0 A7.0 7.0 0 0 0 383.6 198.1 L325.9 192.0 A7.0 7.0 0 0 0 324.4 205.9 Z" fill="#3b4a63"/>
+</g>
+</g>
+<g id="Left_Profile" data-name="Left Profile" data-hidden="1">
+<g id="Hair_Back" data-name="Hair Back">
+<path d="M270.0 110.0 C360.0 70.0 475.0 140.0 450.0 310.0 L410.0 325.0 L280.0 190.0 Z" fill="#2c384c"/>
+</g>
+<g id="Face" data-name="Face">
+<path d="M200.0 130.0 C165.0 190.0 172.0 240.0 160.0 275.0 L144.0 295.0 C142.0 305.0 152.0 310.0 162.0 312.0 C165.0 360.0 190.0 400.0 260.0 400.0 C360.0 400.0 425.0 340.0 428.0 250.0 C430.0 140.0 340.0 110.0 200.0 130.0 Z" fill="#f5c9a0"/>
+</g>
+<ellipse cx="350.0" cy="268.0" rx="22.0" ry="30.0" fill="#e5ad80"/>
+<ellipse cx="230.0" cy="300.0" rx="26.0" ry="16.0" fill="url(#cheek)"/>
+<g id="Right_Eye" data-name="Right Eye">
+<g id="Right_Eyeball" data-name="Right Eyeball">
+<ellipse cx="218.0" cy="252.0" rx="15.2" ry="24.0" fill="#ffffff"/>
+</g>
+<g id="Right_Pupil" data-name="Right Pupil">
+<ellipse cx="218.0" cy="254.0" rx="8.8" ry="13.0" fill="#3b2a20"/>
+<ellipse cx="221.2" cy="248.0" rx="3.5" ry="3.5" fill="#ffffff"/>
+</g>
+<g id="Right_Blink" data-name="Right Blink" data-hidden="1">
+<ellipse cx="218.0" cy="252.0" rx="18.2" ry="27.0" fill="#f5c9a0"/>
+<path d="M202.8 254.0 Q218.0 266.0 233.2 254.0" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linecap="round"/>
+</g>
+</g>
+<g id="Mouth" data-name="Mouth">
+<g id="Neutral" data-name="Neutral">
+<path d="M179.5 329.0 Q202.0 353.0 224.5 329.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Aa" data-name="Aa" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="19.5" ry="24.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="348.2" rx="10.7" ry="9.6" fill="#e57373"/>
+<path d="M188.3 320.1 L215.7 320.1 L213.7 329.0 L190.3 329.0 Z" fill="#ffffff"/>
+</g>
+<g id="D" data-name="D" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="18.0" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="342.7" rx="9.9" ry="5.6" fill="#e57373"/>
+<path d="M189.4 326.3 L214.6 326.3 L212.8 331.5 L191.2 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="Ee" data-name="Ee" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="24.0" ry="11.0" fill="#7a2e2e"/>
+<path d="M185.2 328.2 L218.8 328.2 L216.4 332.2 L187.6 332.2 Z" fill="#ffffff"/>
+</g>
+<g id="F" data-name="F" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="16.5" ry="9.0" fill="#7a2e2e"/>
+<path d="M190.4 329.4 L213.6 329.4 L211.9 332.8 L192.1 332.8 Z" fill="#ffffff"/>
+<path d="M185.5 341.0 Q202.0 351.0 218.5 341.0" fill="none" stroke="#c9605a" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="L" data-name="L" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="16.5" ry="18.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="344.9" rx="9.1" ry="7.2" fill="#e57373"/>
+<path d="M190.4 323.8 L213.6 323.8 L211.9 330.5 L192.1 330.5 Z" fill="#ffffff"/>
+</g>
+<g id="M" data-name="M" data-hidden="1">
+<path d="M184.0 337.0 L220.0 337.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Oh" data-name="Oh" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="12.8" ry="21.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="346.6" rx="7.0" ry="8.4" fill="#e57373"/>
+</g>
+<g id="R" data-name="R" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="13.5" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="342.7" rx="7.4" ry="5.6" fill="#e57373"/>
+<path d="M192.6 326.3 L211.4 326.3 L210.1 331.5 L193.9 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="S" data-name="S" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="19.5" ry="8.0" fill="#7a2e2e"/>
+<path d="M188.3 330.0 L215.7 330.0 L213.7 333.0 L190.3 333.0 Z" fill="#ffffff"/>
+</g>
+<g id="Uh" data-name="Uh" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="15.0" ry="15.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="343.2" rx="8.2" ry="6.0" fill="#e57373"/>
+</g>
+<g id="W_Oo" data-name="W-Oo" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="8.2" ry="13.0" fill="#7a2e2e"/>
+</g>
+<g id="Smile" data-name="Smile" data-hidden="1">
+<path d="M175.0 327.0 Q202.0 375.0 229.0 327.0 Q202.0 341.0 175.0 327.0 Z" fill="#7a2e2e"/>
+<path d="M182.5 331.0 L221.5 331.0 L217.0 341.0 L187.0 341.0 Z" fill="#ffffff"/>
+</g>
+<g id="Surprised" data-name="Surprised" data-hidden="1">
+<ellipse cx="202.0" cy="335.0" rx="13.5" ry="26.0" fill="#7a2e2e"/>
+<ellipse cx="202.0" cy="349.3" rx="7.4" ry="10.4" fill="#e57373"/>
+</g>
+</g>
+<g id="Hair" data-name="Hair">
+<path d="M175.0 230.0 C160.0 110.0 290.0 65.0 390.0 100.0 C450.0 130.0 450.0 210.0 435.0 270.0 C410.0 200.0 360.0 158.0 290.0 152.0 C240.0 170.0 200.0 190.0 175.0 230.0 Z" fill="#3b4a63"/>
+</g>
+<g id="Right_Eyebrow" data-name="Right Eyebrow">
+<path d="M192.0 209.0 L240.0 209.0 A7.0 7.0 0 0 0 240.0 195.0 L192.0 195.0 A7.0 7.0 0 0 0 192.0 209.0 Z" fill="#3b4a63"/>
+</g>
+</g>
+<g id="Right_Profile" data-name="Right Profile" data-hidden="1">
+<g id="Hair_Back" data-name="Hair Back">
+<path d="M330.0 110.0 C240.0 70.0 125.0 140.0 150.0 310.0 L190.0 325.0 L320.0 190.0 Z" fill="#2c384c"/>
+</g>
+<g id="Face" data-name="Face">
+<path d="M400.0 130.0 C435.0 190.0 428.0 240.0 440.0 275.0 L456.0 295.0 C458.0 305.0 448.0 310.0 438.0 312.0 C435.0 360.0 410.0 400.0 340.0 400.0 C240.0 400.0 175.0 340.0 172.0 250.0 C170.0 140.0 260.0 110.0 400.0 130.0 Z" fill="#f5c9a0"/>
+</g>
+<ellipse cx="250.0" cy="268.0" rx="22.0" ry="30.0" fill="#e5ad80"/>
+<ellipse cx="370.0" cy="300.0" rx="26.0" ry="16.0" fill="url(#cheek)"/>
+<g id="Left_Eye" data-name="Left Eye">
+<g id="Left_Eyeball" data-name="Left Eyeball">
+<ellipse cx="382.0" cy="252.0" rx="15.2" ry="24.0" fill="#ffffff"/>
+</g>
+<g id="Left_Pupil" data-name="Left Pupil">
+<ellipse cx="382.0" cy="254.0" rx="8.8" ry="13.0" fill="#3b2a20"/>
+<ellipse cx="385.2" cy="248.0" rx="3.5" ry="3.5" fill="#ffffff"/>
+</g>
+<g id="Left_Blink" data-name="Left Blink" data-hidden="1">
+<ellipse cx="382.0" cy="252.0" rx="18.2" ry="27.0" fill="#f5c9a0"/>
+<path d="M366.8 254.0 Q382.0 266.0 397.2 254.0" fill="none" stroke="#2b2b2b" stroke-width="5" stroke-linecap="round"/>
+</g>
+</g>
+<g id="Mouth" data-name="Mouth">
+<g id="Neutral" data-name="Neutral">
+<path d="M375.5 329.0 Q398.0 353.0 420.5 329.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Aa" data-name="Aa" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="19.5" ry="24.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="348.2" rx="10.7" ry="9.6" fill="#e57373"/>
+<path d="M384.4 320.1 L411.6 320.1 L409.7 329.0 L386.3 329.0 Z" fill="#ffffff"/>
+</g>
+<g id="D" data-name="D" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="18.0" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="342.7" rx="9.9" ry="5.6" fill="#e57373"/>
+<path d="M385.4 326.3 L410.6 326.3 L408.8 331.5 L387.2 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="Ee" data-name="Ee" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="24.0" ry="11.0" fill="#7a2e2e"/>
+<path d="M381.2 328.2 L414.8 328.2 L412.4 332.2 L383.6 332.2 Z" fill="#ffffff"/>
+</g>
+<g id="F" data-name="F" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="16.5" ry="9.0" fill="#7a2e2e"/>
+<path d="M386.4 329.4 L409.6 329.4 L407.9 332.8 L388.1 332.8 Z" fill="#ffffff"/>
+<path d="M381.5 341.0 Q398.0 351.0 414.5 341.0" fill="none" stroke="#c9605a" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="L" data-name="L" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="16.5" ry="18.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="344.9" rx="9.1" ry="7.2" fill="#e57373"/>
+<path d="M386.4 323.8 L409.6 323.8 L407.9 330.5 L388.1 330.5 Z" fill="#ffffff"/>
+</g>
+<g id="M" data-name="M" data-hidden="1">
+<path d="M380.0 337.0 L416.0 337.0" fill="none" stroke="#2b2b2b" stroke-width="6.0" stroke-linecap="round"/>
+</g>
+<g id="Oh" data-name="Oh" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="12.8" ry="21.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="346.6" rx="7.0" ry="8.4" fill="#e57373"/>
+</g>
+<g id="R" data-name="R" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="13.5" ry="14.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="342.7" rx="7.4" ry="5.6" fill="#e57373"/>
+<path d="M388.6 326.3 L407.4 326.3 L406.1 331.5 L389.9 331.5 Z" fill="#ffffff"/>
+</g>
+<g id="S" data-name="S" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="19.5" ry="8.0" fill="#7a2e2e"/>
+<path d="M384.4 330.0 L411.6 330.0 L409.7 333.0 L386.3 333.0 Z" fill="#ffffff"/>
+</g>
+<g id="Uh" data-name="Uh" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="15.0" ry="15.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="343.2" rx="8.2" ry="6.0" fill="#e57373"/>
+</g>
+<g id="W_Oo" data-name="W-Oo" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="8.2" ry="13.0" fill="#7a2e2e"/>
+</g>
+<g id="Smile" data-name="Smile" data-hidden="1">
+<path d="M371.0 327.0 Q398.0 375.0 425.0 327.0 Q398.0 341.0 371.0 327.0 Z" fill="#7a2e2e"/>
+<path d="M378.5 331.0 L417.5 331.0 L413.0 341.0 L383.0 341.0 Z" fill="#ffffff"/>
+</g>
+<g id="Surprised" data-name="Surprised" data-hidden="1">
+<ellipse cx="398.0" cy="335.0" rx="13.5" ry="26.0" fill="#7a2e2e"/>
+<ellipse cx="398.0" cy="349.3" rx="7.4" ry="10.4" fill="#e57373"/>
+</g>
+</g>
+<g id="Hair" data-name="Hair">
+<path d="M425.0 230.0 C440.0 110.0 310.0 65.0 210.0 100.0 C150.0 130.0 150.0 210.0 165.0 270.0 C190.0 200.0 240.0 158.0 310.0 152.0 C360.0 170.0 400.0 190.0 425.0 230.0 Z" fill="#3b4a63"/>
+</g>
+<g id="Left_Eyebrow" data-name="Left Eyebrow">
+<path d="M360.0 209.0 L408.0 209.0 A7.0 7.0 0 0 0 408.0 195.0 L360.0 195.0 A7.0 7.0 0 0 0 360.0 209.0 Z" fill="#3b4a63"/>
+</g>
+</g>
+</g>
+</g>
+</svg>

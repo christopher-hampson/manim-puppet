@@ -1,10 +1,12 @@
 """``manim-puppet`` command line.
 
-    manim-puppet inspect character.svg
+    manim-puppet inspect Character.pupp
     manim-puppet lipsync voice.mp3 -o voice.visemes.json
     manim-puppet record -o take1.json            # webcam 0
     manim-puppet record --video me.mp4 -o take1.json
-    manim-puppet import Character.puppet -o character/   # from Character Animator
+    manim-puppet import Character.puppet                 # from Character Animator -> Character.pupp/
+    manim-puppet pack Character.pupp                     # folder -> dist/Character.pupp (one file)
+    manim-puppet unpack Downloads/Character.pupp         # one file -> ./Character.pupp/ (folder)
     manim-puppet take "take 1.arf" -o take1.json         # a Character Animator take
 """
 
@@ -47,18 +49,33 @@ def _import(args):
     from .ch_import import import_puppet
     from .puppet import Puppet
 
-    out = args.output or Path(args.puppet).stem
+    out = Path(args.output or Path(args.puppet).stem)
+    if out.suffix.lower() != ".pupp":
+        out = out.with_name(out.name + ".pupp")
     summary = import_puppet(args.puppet, out, height=args.height, takes=not args.no_takes)
-    print(f"artwork  -> {Path(out) / summary['artwork']}")
-    print(f"puppet   -> {Path(out) / summary['puppet']}")
+    print(f"bundle   -> {out}/")
     for t in summary["takes"]:
-        print(f"take     -> {Path(out) / t}")
+        print(f"take     -> {out / t}")
     for side, joints in summary["handles"].items():
         print(f"inferred {side.lower()} arm handles: {', '.join(joints)}")
     if args.outline:
         print("\n".join(summary["outline"]))
     print()
-    print(Puppet(Path(out) / summary["puppet"]).describe())
+    print(Puppet(out).describe())
+
+
+def _pack(args):
+    from .bundle import pack
+
+    out = pack(args.folder, args.output)
+    print(f"{args.folder} -> {out} ({out.stat().st_size / 1024:.0f} KB)")
+
+
+def _unpack(args):
+    from .bundle import unpack
+
+    out = unpack(args.file, args.output, overwrite=args.overwrite)
+    print(f"{args.file} -> {out}/")
 
 
 def _take(args):
@@ -89,7 +106,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("inspect", help="show what the puppet rig recognised in the artwork")
-    p.add_argument("puppet", help=".svg or .toml puppet file")
+    p.add_argument("puppet", help=".pupp bundle (or an .svg / .toml puppet)")
     p.set_defaults(fn=_inspect)
 
     p = sub.add_parser("lipsync", help="analyse an audio file into visemes")
@@ -113,11 +130,22 @@ def main(argv=None):
 
     p = sub.add_parser("import", help="convert an Adobe Character Animator .puppet")
     p.add_argument("puppet", help=".puppet file")
-    p.add_argument("-o", "--output", help="output folder (default: the puppet's name)")
+    p.add_argument("-o", "--output", help="output bundle folder (default: <name>.pupp)")
     p.add_argument("--height", type=float, default=7.0, help="puppet height in scene units")
     p.add_argument("--no-takes", action="store_true", help="don't convert recorded takes")
     p.add_argument("--outline", action="store_true", help="print the layer outline")
     p.set_defaults(fn=_import)
+
+    p = sub.add_parser("pack", help="zip a .pupp bundle folder into a single .pupp file")
+    p.add_argument("folder", help=".pupp bundle folder")
+    p.add_argument("-o", "--output", help="output file (default: dist/<name>.pupp)")
+    p.set_defaults(fn=_pack)
+
+    p = sub.add_parser("unpack", help="unzip a single .pupp file into a bundle folder")
+    p.add_argument("file", help=".pupp file")
+    p.add_argument("-o", "--output", help="output folder (default: <name>.pupp in the current folder)")
+    p.add_argument("--overwrite", action="store_true", help="replace an existing bundle folder")
+    p.set_defaults(fn=_unpack)
 
     p = sub.add_parser("take", help="convert a Character Animator take (.arf) to a motion track")
     p.add_argument("take")
@@ -127,19 +155,24 @@ def main(argv=None):
     p.set_defaults(fn=_take)
 
     p = sub.add_parser("studio", help="open the recording studio (live puppet preview in a browser)")
-    p.add_argument("puppet", help=".svg or .toml puppet file")
+    p.add_argument("puppet", help=".pupp bundle folder (or an .svg / .toml puppet)")
     p.add_argument("--camera", type=int, default=0, help="webcam index")
     p.add_argument("--video", help="use a video file (and its sound) instead of webcam and mic")
     p.add_argument("--no-camera", action="store_true")
     p.add_argument("--no-mic", action="store_true")
-    p.add_argument("--takes", help="folder for takes (default: <puppet folder>/takes)")
+    p.add_argument("--takes", help="folder for takes (default: the bundle's takes/ folder)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--size", type=int, default=720, help="preview size in pixels")
     p.add_argument("--no-browser", action="store_true", help="don't open a browser")
     p.set_defaults(fn=_studio)
 
     args = ap.parse_args(argv)
-    args.fn(args)
+    from .bundle import BundleError
+
+    try:
+        args.fn(args)
+    except BundleError as exc:
+        ap.exit(1, f"manim-puppet: {exc}\n")
 
 
 if __name__ == "__main__":

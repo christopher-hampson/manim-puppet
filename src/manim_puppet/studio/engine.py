@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import bundle
 from ..lipsync import SR, classify, features, lipsync
 from ..naming import norm
 from ..puppet import Puppet
@@ -239,13 +240,15 @@ class Studio:
     Parameters
     ----------
     puppet
-        ``.toml`` or ``.svg`` puppet file.
+        A ``.pupp`` bundle folder (or an older ``.toml`` / ``.svg`` puppet).
+        Takes are saved into the bundle's ``takes/`` folder.
     camera
         Webcam index, a video file, or ``None`` for no camera.
     microphone
         Use the microphone (or, with a video file, its soundtrack).
     takes
-        Folder for recorded takes (default: ``takes`` next to the puppet).
+        Folder for recorded takes (default: the bundle's ``takes/``, or
+        ``takes`` next to an older puppet file).
     size
         Pixel size of the (square) puppet preview.
     """
@@ -253,7 +256,18 @@ class Studio:
     def __init__(self, puppet, *, camera=0, microphone: bool = True, takes=None,
                  size: int = 720, start_camera: bool = True):
         self.puppet_path = Path(puppet).resolve()
-        self.takes_dir = Path(takes) if takes else self.puppet_path.parent / "takes"
+        self.bundle_dir = None
+        if self.puppet_path.suffix.lower() == bundle.SUFFIX or self.puppet_path.is_dir():
+            if not self.puppet_path.is_dir():
+                raise bundle.BundleError(
+                    f"{self.puppet_path.name} is a packed bundle and the studio saves takes into it: "
+                    f"unpack it first (manim-puppet unpack {self.puppet_path.name} -o <folder>)")
+            self.bundle_dir = bundle.check_folder(self.puppet_path)
+        #: the file that "Save settings to puppet" writes
+        self.settings_path = (self.bundle_dir / bundle.MANIFEST if self.bundle_dir else self.puppet_path)
+        default_takes = (self.bundle_dir / bundle.TAKES if self.bundle_dir
+                         else self.puppet_path.parent / "takes")
+        self.takes_dir = Path(takes) if takes else default_takes
         self.takes_dir.mkdir(parents=True, exist_ok=True)
         self.size = size
         self.camera_source = camera
@@ -713,12 +727,13 @@ class Studio:
 
     def take_code(self, stem: str) -> str:
         files = self.take_files(stem)
-        base = self.puppet_path.parent
-        inside = all(Path(f).is_relative_to(base) for f in files.values())
-        rel = lambda p: Path(p).relative_to(base).as_posix() if inside else Path(p).as_posix()
         meta = json.loads(files["motion"].read_text()).get("meta", {})
         info = next(t for t in self.takes() if t["id"] == stem)
         var = re.sub(r"\W", "_", self.puppet_path.name.split(".")[0].lower()) or "puppet"
+        in_bundle = self.bundle_dir is not None and files["motion"].parent == self.bundle_dir / bundle.TAKES
+        base = self.puppet_path.parent
+        inside = all(Path(f).is_relative_to(base) for f in files.values())
+        rel = lambda p: Path(p).relative_to(base).as_posix() if inside else Path(p).as_posix()
         lines = [
             "from manim import *",
             "from manim_puppet import *",
@@ -737,11 +752,19 @@ class Studio:
             if lim:
                 lines.append(f"        {var}.set_limits({', '.join(f'{k}={v:g}' for k, v in lim.items())})")
         lines.append(f"        self.add({var})")
-        if "audio" in files:
-            lines.append(f'        self.add_sound("{rel(files["audio"])}")')
-        args = [f'motion=MotionTrack.load("{rel(files["motion"])}")']
-        if "visemes" in files:
-            args.append(f'lipsync=VisemeTrack.load("{rel(files["visemes"])}")')
+        if in_bundle:
+            takes = f'{var}.bundle / "{bundle.TAKES}"'
+            if "audio" in files:
+                lines.append(f'        self.add_sound(str({takes} / "{files["audio"].name}"))')
+            args = [f'motion={var}.take("{stem}")']
+            if "visemes" in files:
+                args.append(f'lipsync=VisemeTrack.load({takes} / "{files["visemes"].name}")')
+        else:
+            if "audio" in files:
+                lines.append(f'        self.add_sound("{rel(files["audio"])}")')
+            args = [f'motion=MotionTrack.load("{rel(files["motion"])}")']
+            if "visemes" in files:
+                args.append(f'lipsync=VisemeTrack.load("{rel(files["visemes"])}")')
         lines.append(f"        {var}.perform({', '.join(args)})")
         lines.append(f"        self.wait({info['duration']:.2f})")
         if inside:
@@ -750,10 +773,10 @@ class Studio:
 
     def save_settings_to_puppet(self) -> Path:
         """Write strengths, limits, turner and breathing to the puppet's ``.toml``."""
-        if self.puppet_path.suffix.lower() != ".toml":
-            raise ValueError("the puppet is an .svg: create a .toml puppet file to save settings")
+        if self.settings_path.suffix.lower() != ".toml":
+            raise ValueError("the puppet is an .svg: make it a .pupp bundle to save settings")
         s = self.settings
-        update_toml_tables(self.puppet_path, {
+        update_toml_tables(self.settings_path, {
             "strength": self._strength_table(),
             "limits": {k: float(v) for k, v in s["limits"].items()},
             "ranges": {**self._ranges_extra(), "parallax": float(s["turner"]["parallax"]),
@@ -763,8 +786,8 @@ class Studio:
                         "rate": float(s["breathe"]["rate"])},
             "body": {k: round(float(v), 4) for k, v in s["body"].items()},
         })
-        self.log(f"Saved settings to {self.puppet_path.name}")
-        return self.puppet_path
+        self.log(f"Saved settings to {self.settings_path.name}")
+        return self.settings_path
 
     def _ranges_extra(self):
         return {k: v for k, v in self._config.get("ranges", {}).items()

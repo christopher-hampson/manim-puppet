@@ -11,7 +11,7 @@ ASSETS = Path(__file__).parents[1] / "examples" / "assets"
 
 @pytest.fixture(scope="module")
 def ollie():
-    return Puppet(ASSETS / "ollie.puppet.toml", breathing=False)
+    return Puppet(ASSETS / "ollie.pupp", breathing=False)
 
 
 def _square_mesh():
@@ -112,10 +112,10 @@ def test_tentacle_bends_the_way_it_is_drawn(ollie):
 
 
 def test_copy_and_deform_config(tmp_path):
-    p = Puppet(ASSETS / "ollie.puppet.toml").copy()
+    p = Puppet(ASSETS / "ollie.pupp").copy()
     p.pin("front_2", _root(p, "front_2") + np.array([0.4, -0.4, 0]))
     cfg = tmp_path / "sam.toml"
-    cfg.write_text(f'svg = "{(ASSETS / "sam.svg").as_posix()}"\n[deform]\nlayers = ["Left Arm"]\n')
+    cfg.write_text(f'svg = "{(ASSETS / "sam.pupp" / "artwork.svg").as_posix()}"\n[deform]\nlayers = ["Left Arm"]\n')
     sam = Puppet(cfg, breathing=False)
     assert sam.limbs["left_arm"].mesh == sam.find("Left Arm")
     assert sam.limbs["right_arm"].mesh is None  # still rigid segments

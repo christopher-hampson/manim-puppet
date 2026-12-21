@@ -83,10 +83,11 @@ def test_import_puppet_archive(tmp_path):
     src = tmp_path / "Bot.puppet"
     with zipfile.ZipFile(src, "w") as z:
         z.writestr("Bot.ai", _fake_ai(_bot_stream()))
-    summary = import_puppet(src, tmp_path / "out", height=4)
-    out = tmp_path / "out"
-    assert (out / "Bot.svg").exists() and (out / "Bot.puppet.toml").exists()
-    p = Puppet(out / summary["puppet"])
+    out = tmp_path / "Bot.pupp"
+    import_puppet(src, out, height=4)
+    for name in ("artwork.svg", "puppet.toml", "source/Bot.ai"):
+        assert (out / name).is_file()
+    p = Puppet(out)
     assert p.height == pytest.approx(4, rel=0.05)
     assert set(p.visemes) == {"Neutral", "Aa"}
     assert "right_arm" in p.limbs and p.limbs["right_arm"].mesh is not None

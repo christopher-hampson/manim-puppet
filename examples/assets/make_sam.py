@@ -1,4 +1,4 @@
-"""Generates sam.svg: Sam, an emoji-style example avatar.
+"""Generates sam.pupp/artwork.svg: Sam, an emoji-style example avatar.
 
 Sam uses the standard layer names (see "Artwork conventions" in the README):
 
@@ -9,7 +9,7 @@ Sam uses the standard layer names (see "Artwork conventions" in the README):
 * a Jacket (breathes, follows the head) with lapels and a tee drawn on it;
 * trousers and shoes in Legs.
 
-Run ``python examples/assets/make_sam.py`` to rebuild the SVG.
+Run ``python examples/assets/make_sam.py`` to rebuild the artwork.
 """
 from pathlib import Path
 
@@ -276,6 +276,6 @@ def build():
 
 
 if __name__ == "__main__":
-    out = Path(__file__).with_name("sam.svg")
+    out = Path(__file__).with_name("sam.pupp") / "artwork.svg"
     out.write_text(build())
     print("wrote", out)

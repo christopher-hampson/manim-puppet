@@ -3,15 +3,15 @@
 A ``.puppet`` file is a zip archive holding the artwork (``.ai`` or ``.psd``),
 Character Animator's rig database and any recorded takes. This module
 converts the Illustrator artwork into a layered SVG that keeps every named
-layer and group, then writes a ``.puppet.toml`` describing the rig, ready
-for :class:`manim_puppet.Puppet`.
+layer and group, and writes a ``.pupp`` bundle folder (``artwork.svg``,
+``puppet.toml``, ``takes/``), ready for :class:`manim_puppet.Puppet`.
 
 Illustrator files carry two copies of the artwork: a flattened PDF copy
 (no layer names) and Illustrator's native data (``AIPrivateData``, a
 PostScript-like stream, often ZStandard-compressed). The importer reads the
 native data, so group names, nesting and hidden flags are preserved.
 
-    manim-puppet import Character.puppet -o character/
+    manim-puppet import Character.puppet          # -> Character.pupp/
 """
 
 from __future__ import annotations
@@ -632,22 +632,30 @@ def ai_to_svg(ai_path, svg_path=None, include_hidden=True):
     return svg, tree
 
 
+def _slug(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-.") or "take"
+
+
 def import_puppet(puppet_path, out_dir, *, height: float = 7.0, takes: bool = True) -> dict:
-    """Unpack a Character Animator ``.puppet`` and convert it for manim-puppet.
+    """Unpack a Character Animator ``.puppet`` into a ``.pupp`` bundle folder.
 
-    Writes into ``out_dir``:
+    Writes into ``out_dir`` (normally ``<Name>.pupp``):
 
-    * ``<name>.svg``: the artwork as a layered SVG (layer names, hidden
+    * ``artwork.svg``: the artwork as a layered SVG (layer names, hidden
       layers, gradients), with inferred arm handles added;
-    * ``<name>.puppet.toml``: the puppet file to pass to :class:`Puppet`;
-    * the original ``.ai`` artwork, any audio, and each recorded take both
-      as ``.arf`` and converted to ``<take>.motion.json``.
+    * ``puppet.toml``: the rig settings;
+    * ``takes/<take>.motion.json``: each recorded take, converted;
+    * ``audio/``: any sound files in the archive;
+    * ``source/``: the original ``.ai`` artwork and ``.arf`` takes, for reference.
 
     Returns a summary dict.
     """
+    from .bundle import ARTWORK, AUDIO, FORMAT, MANIFEST, SOURCE, TAKES
+
     puppet_path, out_dir = Path(puppet_path), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    summary = {"artwork": None, "extras": [], "takes": [], "handles": {}}
+    summary = {"artwork": ARTWORK, "puppet": MANIFEST, "extras": [], "takes": [], "handles": {}}
+    arfs = []
     with zipfile.ZipFile(puppet_path) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
         art = [n for n in names if n.lower().endswith(".ai")]
@@ -658,27 +666,31 @@ def import_puppet(puppet_path, out_dir, *, height: float = 7.0, takes: bool = Tr
                                           "export the artwork from Illustrator as .ai")
             raise ValueError("no artwork found in the .puppet archive")
         src = art[0]
-        stem = Path(src).stem
         ai_bytes = z.read(src)
-        (out_dir / Path(src).name).write_bytes(ai_bytes)
+        (out_dir / SOURCE).mkdir(exist_ok=True)
+        (out_dir / SOURCE / Path(src).name).write_bytes(ai_bytes)
         for n in names:
-            if n.lower().endswith((".arf", ".wav", ".mp3", ".aif", ".aiff")):
-                dest = out_dir / Path(n).name
-                dest.write_bytes(z.read(n))
-                summary["extras"].append(dest.name)
+            low = n.lower()
+            if low.endswith(".arf"):
+                dest = out_dir / SOURCE / Path(n).name
+                arfs.append(dest)
+            elif low.endswith((".wav", ".mp3", ".aif", ".aiff")):
+                (out_dir / AUDIO).mkdir(exist_ok=True)
+                dest = out_dir / AUDIO / Path(n).name
+            else:
+                continue
+            dest.write_bytes(z.read(n))
+            summary["extras"].append(dest.relative_to(out_dir).as_posix())
     text = read_ai_native(ai_bytes)
     parser = AIParser(text)
     tree = parser.parse()
     summary["handles"] = infer_arm_handles(tree)
-    svg_path = out_dir / f"{stem}.svg"
-    svg_path.write_text(to_svg(tree, parser.gradients))
-    summary["artwork"] = svg_path.name
-    toml_path = out_dir / f"{stem}.puppet.toml"
-    toml_path.write_text(
+    (out_dir / ARTWORK).write_text(to_svg(tree, parser.gradients))
+    (out_dir / MANIFEST).write_text(
         f"# Converted from {puppet_path.name} by `manim-puppet import`.\n"
         "# Arm handles (Left/Right Shoulder, Elbow, Wrist) were inferred from the\n"
-        "# artwork and added to the SVG as hidden circles: move them there if needed.\n"
-        f'svg = "{svg_path.name}"\n'
+        "# artwork and added to artwork.svg as hidden circles: move them there if needed.\n"
+        f"format = {FORMAT}\n"
         f"height = {height}\n\n"
         "[deform]\n"
         "resolution = 56\n\n"
@@ -699,19 +711,18 @@ def import_puppet(puppet_path, out_dir, *, height: float = 7.0, takes: bool = Tr
         "[ranges]\n"
         "parallax = 0.04  # how far features slide as the head turns\n"
         "view_threshold = 0.6  # |head_turn| that switches to a profile view\n")
-    summary["puppet"] = toml_path.name
     if takes:
         from .ch_take import take_to_motion
 
-        for n in list(summary["extras"]):
-            if n.lower().endswith(".arf"):
-                try:
-                    track = take_to_motion(out_dir / n)
-                except ValueError:
-                    continue
-                dest = out_dir / (Path(n).stem + ".motion.json")
-                track.save(dest)
-                summary["takes"].append(dest.name)
+        for arf in arfs:
+            try:
+                track = take_to_motion(arf)
+            except ValueError:
+                continue
+            (out_dir / TAKES).mkdir(exist_ok=True)
+            dest = out_dir / TAKES / (_slug(arf.stem) + ".motion.json")
+            track.save(dest)
+            summary["takes"].append(dest.relative_to(out_dir).as_posix())
     summary["outline"] = outline(tree)
     summary["tree"] = tree
     return summary

@@ -10,7 +10,7 @@ from manim_puppet.naming import canonical_viseme, decode_name, norm
 ASSETS = Path(__file__).parents[1] / "examples" / "assets"
 
 
-SAM = ASSETS / "sam.puppet.toml"
+SAM = ASSETS / "sam.pupp"
 
 # A tiny puppet with only a few mouth shapes, to test viseme fallbacks.
 MINI = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
@@ -125,7 +125,7 @@ def test_min_hold_merges_short_shapes():
 
 
 def test_lipsync_on_speech():
-    track = analyze_builtin(ASSETS / "hello.mp3")
+    track = analyze_builtin(ASSETS / "sam.pupp" / "audio" / "hello.mp3")
     assert track.duration == pytest.approx(10.47, abs=0.1)
     assert track.at(0.01) != "Neutral"           # speech starts immediately
     assert len(set(track.visemes)) >= 4

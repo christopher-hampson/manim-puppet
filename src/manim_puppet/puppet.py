@@ -14,6 +14,7 @@ from . import ik
 from .naming import (BREATHE_NAMES, DEFAULT_LIMITS, LIMB_TEMPLATES, PARALLAX, ROLE_NAMES,
                      VIEW_NAMES, VISEME_FALLBACKS,
                      canonical_viseme, is_handle_name, norm)
+from . import bundle as _bundle
 from .deform import LayerMesh
 from .svg_tree import LayeredSVG
 from .tracks import MotionTrack, Pose, VisemeTrack
@@ -67,8 +68,9 @@ class Puppet(VGroup):
     Parameters
     ----------
     source
-        An ``.svg`` file, or a ``.toml`` puppet file whose ``svg`` key points
-        at the artwork (see the README for the puppet-file format).
+        A ``.pupp`` bundle (folder or zipped file), or for older puppets an
+        ``.svg`` file or a ``.toml`` puppet file whose ``svg`` key points at
+        the artwork. See "Puppet bundles" in the README.
     height
         Height of the puppet in scene units.
     show_handles
@@ -84,7 +86,18 @@ class Puppet(VGroup):
         super().__init__(**kwargs)
         source = Path(source)
         self.config = {}
-        if source.suffix.lower() == ".toml":
+        #: the bundle folder, for a ``.pupp`` puppet (a zipped one is unpacked into a cache)
+        self.bundle: Path | None = None
+        if source.is_dir() or source.suffix.lower() == _bundle.SUFFIX:
+            self.bundle = _bundle.open_bundle(source)
+            self.config = tomllib.loads((self.bundle / _bundle.MANIFEST).read_text())
+            fmt = self.config.get("format", _bundle.FORMAT)
+            if not isinstance(fmt, int) or fmt > _bundle.FORMAT:
+                raise _bundle.BundleError(f"{source.name} uses bundle format {fmt}; this version of "
+                                          f"manim-puppet reads format {_bundle.FORMAT}: upgrade it")
+            svg_path = self.bundle / _bundle.ARTWORK
+            height = self.config.get("height", height)
+        elif source.suffix.lower() == ".toml":
             self.config = tomllib.loads(source.read_text())
             svg_path = (source.parent / self.config["svg"]).resolve()
             height = self.config.get("height", height)
@@ -1134,6 +1147,33 @@ class Puppet(VGroup):
         self._performance = _Performance(lipsync, motion, self.time, dur, loop)
         self._perf_limbs, self._perf_swaps = {}, {}
         return dur
+
+    # ---------------------------------------------------------- bundle files
+    @property
+    def takes(self) -> dict[str, Path]:
+        """Recorded takes in the bundle: ``{name: path to <name>.motion.json}``."""
+        folder = self.bundle / _bundle.TAKES if self.bundle else None
+        if not folder or not folder.is_dir():
+            return {}
+        return {f.name[:-len(".motion.json")]: f for f in sorted(folder.glob("*.motion.json"))}
+
+    def take(self, name: str) -> MotionTrack:
+        """Load a recorded take from the bundle's ``takes/`` folder by name."""
+        takes = self.takes
+        if name not in takes:
+            raise KeyError(f"no take {name!r}; the bundle has {sorted(takes) or 'none'}")
+        return MotionTrack.load(takes[name])
+
+    def audio(self, name: str) -> Path:
+        """Path of a sound file in the bundle's ``audio/`` folder (extension optional)."""
+        folder = self.bundle / _bundle.AUDIO if self.bundle else None
+        if folder and folder.is_dir():
+            if (folder / name).is_file():
+                return folder / name
+            hits = [f for f in sorted(folder.iterdir()) if f.stem == name and not f.name.endswith(".json")]
+            if hits:
+                return hits[0]
+        raise KeyError(f"no audio {name!r} in the bundle")
 
     def stop(self) -> "Puppet":
         self._performance = None

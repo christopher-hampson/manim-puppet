@@ -11,7 +11,7 @@ pytest.importorskip("PIL")
 
 from manim_puppet.studio import Studio, start_background  # noqa: E402
 
-SAM = Path(__file__).parent.parent / "examples" / "assets" / "sam.puppet.toml"
+SAM = Path(__file__).parent.parent / "examples" / "assets" / "sam.pupp"
 
 
 @pytest.fixture(scope="module")

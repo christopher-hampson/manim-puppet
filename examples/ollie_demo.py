@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from manim import *
 
-from manim_puppet import MotionTrack, Puppet, Reach, ReleaseLimb, SetPose, lipsync_cached
+from manim_puppet import Puppet, Reach, ReleaseLimb, SetPose, lipsync_cached
 
 ASSETS = Path(__file__).parent / "assets"
 TENTACLES = [f"front_{i}" for i in range(1, 5)] + [f"back_{i}" for i in range(1, 5)]
@@ -44,7 +44,7 @@ def idle_sway(puppet: Puppet, busy: set, amount: float = 0.16):
 class OllieDemo(Scene):
     def construct(self):
         self.camera.background_color = "#d9ecf2"
-        ollie = Puppet(ASSETS / "ollie.puppet.toml", auto_blink=True).shift(LEFT * 2.2)
+        ollie = Puppet(ASSETS / "ollie.pupp", auto_blink=True).shift(LEFT * 2.2)
         busy: set = set()
         idle_sway(ollie, busy)
         self.add(ollie)
@@ -58,11 +58,11 @@ class OllieDemo(Scene):
         self.play(SetPose(ollie, brow_left=0, brow_right=0, viseme="Neutral"), run_time=0.4)
 
         # talk, while one front tentacle waves
-        voice = ASSETS / "hello.mp3"
+        voice = ollie.audio("hello")
         self.add_sound(str(voice))
         t0 = self.renderer.time
         line = ollie.perform(lipsync=lipsync_cached(voice),
-                      motion=MotionTrack.load(ASSETS / "demo_take.json").scaled(head_tilt=0.6))
+                      motion=ollie.take("hello").scaled(head_tilt=0.6))
         busy.add("front_1")
         root = ollie.to_scene(np.array([*ollie.limbs["front_1"].rest_joints[0], 0.0]))
         up = root + LEFT * 1.6 + UP * 1.2

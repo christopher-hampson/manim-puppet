@@ -8,7 +8,7 @@ from pathlib import Path
 
 from manim import *
 
-from manim_puppet import MotionTrack, Puppet, Reach, ReleaseLimb, SetPose, lipsync_cached
+from manim_puppet import Puppet, Reach, ReleaseLimb, SetPose, lipsync_cached
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -16,7 +16,7 @@ ASSETS = Path(__file__).parent / "assets"
 class SamDemo(Scene):
     def construct(self):
         self.camera.background_color = "#dde3ea"
-        sam = Puppet(ASSETS / "sam.puppet.toml", auto_blink=True).shift(LEFT * 2.5)
+        sam = Puppet(ASSETS / "sam.pupp", auto_blink=True).shift(LEFT * 2.5)
         self.add(sam)
 
         # head turner views and expressions
@@ -29,9 +29,9 @@ class SamDemo(Scene):
         self.play(SetPose(sam, brow_left=0, brow_right=0), run_time=0.4)
 
         # talk: lip sync from audio, plus a recorded face take
-        voice = ASSETS / "hello.mp3"
+        voice = sam.audio("hello")
         self.add_sound(str(voice))
-        sam.perform(lipsync=lipsync_cached(voice), motion=MotionTrack.load(ASSETS / "demo_take.json"))
+        sam.perform(lipsync=lipsync_cached(voice), motion=sam.take("hello"))
 
         # ...while waving (IK) with the open hand
         shoulder = sam.to_scene(sam.handle_position("Right Shoulder"))

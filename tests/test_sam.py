@@ -7,7 +7,7 @@ import pytest
 
 from manim_puppet import Puppet
 
-SAM = Path(__file__).parents[1] / "examples" / "assets" / "sam.puppet.toml"
+SAM = Path(__file__).parents[1] / "examples" / "assets" / "sam.pupp"
 
 
 @pytest.fixture(scope="module")

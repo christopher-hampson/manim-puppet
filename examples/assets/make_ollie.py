@@ -1,16 +1,16 @@
-"""Generates ollie.svg: Ollie, an octopus. A second example with a body that is nothing like a person's.
+"""Generates ollie.pupp/artwork.svg: Ollie, an octopus. A second example with a body that is nothing like a person's.
 
 * There is no neck, arms or legs. The Mantle (the dome) breathes, and the face
   is drawn onto it as the Head group, so head turns slide the features across the dome.
 * Eight tentacles, each drawn as one continuous tapered shape. They bend as
-  meshes along IK chains set up in ollie.puppet.toml:
+  meshes along IK chains set up in ollie.pupp/puppet.toml:
 
   - the four front tentacles are each their own layer;
   - the four back tentacles are drawn together in one layer, so they share one mesh.
 
 * The mouth has the same 14 visemes as Sam.
 
-Run ``python examples/assets/make_ollie.py`` to rebuild the SVG.
+Run ``python examples/assets/make_ollie.py`` to rebuild the artwork.
 """
 from pathlib import Path
 
@@ -143,6 +143,6 @@ def build():
 
 
 if __name__ == "__main__":
-    out = Path(__file__).with_name("ollie.svg")
+    out = Path(__file__).with_name("ollie.pupp") / "artwork.svg"
     out.write_text(build())
     print("wrote", out)

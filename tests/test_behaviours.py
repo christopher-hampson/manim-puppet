@@ -10,7 +10,7 @@ from manim_puppet.ch_import import AIParser, to_svg
 from manim_puppet.svg_tree import LayeredSVG
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
-SAM = EXAMPLES / "assets" / "sam.puppet.toml"
+SAM = EXAMPLES / "assets" / "sam.pupp"
 
 GRADIENT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
   viewBox="0 0 100 100">

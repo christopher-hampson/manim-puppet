@@ -17,14 +17,15 @@ from manim_puppet import *
 
 class Talk(Scene):
     def construct(self):
-        sam = Puppet("sam.puppet.toml", auto_blink=True)
+        sam = Puppet("Sam.pupp", auto_blink=True)               # a puppet bundle
         self.add(sam)
 
         self.play(SetPose(sam, brow_left=1, brow_right=1, viseme="Smile"))
 
-        self.add_sound("hello.mp3")
-        sam.perform(lipsync=lipsync_cached("hello.mp3"),           # mouth
-                    motion=MotionTrack.load("take1.json"))         # face mocap
+        voice = sam.audio("hello")                                 # Sam.pupp/audio/hello.mp3
+        self.add_sound(str(voice))
+        sam.perform(lipsync=lipsync_cached(voice),                 # mouth
+                    motion=sam.take("hello"))                      # face mocap take
         self.play(Reach(sam, "left_arm", UP * 2 + RIGHT * 2))      # IK, while talking
         self.wait(5)
 ```
@@ -42,6 +43,39 @@ uv add "manim-puppet[studio]"       # + the recording studio
 or `pip install manim-puppet`. It needs Python 3.12 or newer and a working Manim install (see [Manim's installation guide](https://docs.manim.community/en/stable/installation.html)).
 
 The example characters (Sam and Ollie), their demo scenes and the sample audio are not part of the installed package. They are in the [GitHub repository](https://github.com/christopher-hampson/manim-puppet): clone it to try them.
+
+## Puppet bundles (`.pupp`)
+
+A character lives in one **bundle**: a folder named `Name.pupp`, or the same contents zipped into a single file named `Name.pupp`. `Puppet(...)` opens either.
+
+```
+Sam.pupp/
+├── puppet.toml      rig settings (required)
+├── artwork.svg      the layered artwork (required)
+├── takes/           recorded takes: <take>.motion.json, plus the studio's <take>.wav and <take>.visemes.json
+├── audio/           sound files, with their <file>.visemes.json lip-sync caches
+└── source/          originals kept for reference, e.g. Character Animator's .ai and .arf (never loaded)
+```
+
+```python
+sam = Puppet("Sam.pupp")
+sam.takes                  # {"hello": Path(".../takes/hello.motion.json"), ...}
+sam.take("hello")          # a MotionTrack
+sam.audio("hello")         # Path to audio/hello.mp3 (the extension is optional)
+```
+
+Work in the folder form: every file is text or a normal media file, so git shows what changed. To hand the character to someone, pack it into one file:
+
+```bash
+manim-puppet pack Sam.pupp                   # folder -> dist/Sam.pupp (a zip)
+manim-puppet unpack Downloads/Sam.pupp       # zip -> ./Sam.pupp/ (a folder)
+```
+
+`pack` leaves out clutter such as `.DS_Store` and `__pycache__`. `unpack` refuses paths that would escape the folder, and never overwrites an existing folder unless you pass `--overwrite`. A zipped bundle can be used directly: it is unpacked into a cache (`~/.cache/manim-puppet`) the first time. To change it, unpack it.
+
+`puppet.toml` starts with `format = 1`. A newer manim-puppet that changes the layout will raise the number, and older versions will say so instead of misreading the bundle.
+
+Older puppets still load: a plain `.svg`, or a `.toml` file whose `svg = "..."` line points at the artwork.
 
 ## Artwork conventions
 
@@ -64,13 +98,13 @@ Each SVG group is a layer. Groups are named by `inkscape:label`, by Illustrator'
 
 **Hidden layers.** A layer marked `data-hidden="1"`, `display="none"` or `visibility="hidden"` starts hidden. Visemes, views, blinks and swaps show it when needed.
 
-**Handles** are small shapes that mark joints. They are hidden when rendered. The recognised names are `Left/Right Shoulder, Elbow, Wrist, Hip, Knee, Ankle`, anything ending in `Origin` or `Pivot`, and anything listed under `handles` in the puppet file. If a joint has no handle, the segment's pivot is used.
+**Handles** are small shapes that mark joints. They are hidden when rendered. The recognised names are `Left/Right Shoulder, Elbow, Wrist, Hip, Knee, Ankle`, anything ending in `Origin` or `Pivot`, and anything listed under `handles` in `puppet.toml`. If a joint has no handle, the segment's pivot is used.
 
-Run `manim-puppet inspect your.svg` to see what was recognised. An optional `.toml` puppet file can rename layers, map visemes and add IK chains such as tails or tentacles. See [`examples/assets/ollie.puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.puppet.toml), which rigs eight tentacles.
+Run `manim-puppet inspect Name.pupp` to see what was recognised. The bundle's `puppet.toml` can rename layers, map visemes and add IK chains such as tails or tentacles. See [`ollie.pupp/puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp/puppet.toml), which rigs eight tentacles.
 
 ## Example avatar: Sam
 
-[`examples/assets/sam.svg`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/sam.svg) is a ready-made avatar that uses every standard layer name. Start from it, or use it to see what a rig needs:
+[`examples/assets/sam.pupp`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/sam.pupp) is a ready-made avatar that uses every standard layer name. Start from it, or use it to see what a rig needs:
 
 * a head with `Frontal`, `Left Profile` and `Right Profile` views, each with eyes (eyeball, pupil, blink), eyebrows and a mouth with all 14 visemes;
 * jointed arms (`Upper Arm`, `Forearm`, `Hand` with `Shoulder`/`Elbow`/`Wrist` handles), where each hand is a swap set: `Open`, `Fist`, `Point`;
@@ -80,33 +114,35 @@ Run `manim-puppet inspect your.svg` to see what was recognised. An optional `.to
 uv run manim -pql examples/sam_demo.py SamDemo
 ```
 
-The artwork is generated by [`examples/assets/make_sam.py`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/make_sam.py), and [`sam.puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/sam.puppet.toml) sets breathing, body follow, strengths and limits.
+Its `artwork.svg` is generated by [`examples/assets/make_sam.py`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/make_sam.py), and [`puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/sam.pupp/puppet.toml) sets breathing, body follow, strengths and limits. The bundle also holds a sample take and line of audio (`sam.take("hello")`, `sam.audio("hello")`).
 
 ## Example creature: Ollie
 
-[`examples/assets/ollie.svg`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.svg) is an octopus, to show a rig that is nothing like a person:
+[`examples/assets/ollie.pupp`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp) is an octopus, to show a rig that is nothing like a person:
 
 * no neck, arms or legs: a `Mantle` dome that breathes, with the face drawn on it as the `Head` (head turns slide the features across the dome);
-* eight tentacles, each one continuous shape bent as a mesh along a five-handle IK chain set up in [`ollie.puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.puppet.toml). The four front tentacles have a layer each. The four back ones are drawn in one shared layer, and each bends on its own;
+* eight tentacles, each one continuous shape bent as a mesh along a five-handle IK chain set up in [`puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp/puppet.toml). The four front tentacles have a layer each. The four back ones are drawn in one shared layer, and each bends on its own;
 * the same 14 visemes as Sam.
 
 ```bash
 uv run manim -pql examples/ollie_demo.py OllieDemo
 ```
 
-Chains of more than two bones are solved so each joint stays as close to its drawn angle as it can: a curled tip stays curled, and the bend spreads along the tentacle instead of folding into kinks. The demo also shows an idle sway that keeps every tentacle drifting without a render per tentacle. The artwork is generated by [`examples/assets/make_ollie.py`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/make_ollie.py).
+Chains of more than two bones are solved so each joint stays as close to its drawn angle as it can: a curled tip stays curled, and the bend spreads along the tentacle instead of folding into kinks. The demo also shows an idle sway that keeps every tentacle drifting without a render per tentacle. Its `artwork.svg` is generated by [`examples/assets/make_ollie.py`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/make_ollie.py).
 
 ## Importing from Adobe Character Animator
 
 ```bash
-uv run manim-puppet import Character.puppet -o my-character
+uv run manim-puppet import Character.puppet          # -> Character.pupp/
 ```
 
-`import` reads the `.puppet` archive and writes:
+`import` reads the `.puppet` archive and writes a bundle folder, `Character.pupp` (choose another name with `-o`):
 
-* `Character.svg`: the Illustrator artwork, converted from the `.ai` file's native data. It keeps the layer names and nesting, hidden layers, colours, strokes, opacity and gradients.
-* `Character.puppet.toml`: the puppet file to load with `Puppet(...)`.
-* `<take>.motion.json`: each recorded take (`.arf`) converted to a `MotionTrack` (head position and rotation, brows, eyelids, gaze, mouth). Convert one on its own with `manim-puppet take "take 1.arf"`.
+* `artwork.svg`: the Illustrator artwork, converted from the `.ai` file's native data. It keeps the layer names and nesting, hidden layers, colours, strokes, opacity and gradients.
+* `puppet.toml`: the rig settings, to tune by hand or from the studio.
+* `takes/<take>.motion.json`: each recorded take (`.arf`) converted to a `MotionTrack` (head position and rotation, brows, eyelids, gaze, mouth). Convert one on its own with `manim-puppet take "take 1.arf"`.
+* `audio/`: any sound files in the archive.
+* `source/`: the original `.ai` and `.arf` files, kept for reference.
 
 Character Animator's own names work unchanged: `+Mouth` visemes, `Head Turner` views, `Left/Right Blink`, and swap sets for trigger layers.
 
@@ -128,8 +164,8 @@ Mirror mode is on by default, as in Character Animator: when you move to your le
 
 ```bash
 uv sync --extra studio
-manim-puppet studio examples/assets/sam.puppet.toml     # opens http://127.0.0.1:8765/
-manim-puppet studio my.puppet.toml --video me.mp4        # perform from a clip and its sound
+manim-puppet studio examples/assets/sam.pupp            # opens http://127.0.0.1:8765/
+manim-puppet studio My.pupp --video me.mp4               # perform from a clip and its sound
 ```
 
 The studio is a local web page with a live puppet preview. It runs only on your computer: the server listens on 127.0.0.1 and nothing is uploaded. It covers the parts of Character Animator's Record workspace that get used most:
@@ -146,7 +182,7 @@ The studio is a local web page with a live puppet preview. It runs only on your 
 | Record button, countdown | **R** records after a 0, 3 or 5 second countdown; **Space** or **Esc** stops |
 | Takes in the Timeline | Takes list: play with sound (**Space** plays the selected take), rename, delete, and **{ }** to get the Manim code for a take |
 
-Each take goes into `takes/` next to the puppet:
+Each take goes into the bundle's `takes/` folder (the studio needs the folder form of a bundle, since it saves into it):
 
 * `take-N.motion.json`: face, gaze, blinks, dragged limbs and triggers;
 * `take-N.wav`: the microphone recording;
@@ -155,15 +191,15 @@ Each take goes into `takes/` next to the puppet:
 To use a take in a scene:
 
 ```python
-sam = Puppet("sam.puppet.toml")
+sam = Puppet("Sam.pupp")
 self.add(sam)
-self.add_sound("takes/take-1.wav")
-sam.perform(motion=MotionTrack.load("takes/take-1.motion.json"),
-              lipsync=VisemeTrack.load("takes/take-1.visemes.json"))
+self.add_sound(str(sam.bundle / "takes" / "take-1.wav"))
+sam.perform(motion=sam.take("take-1"),
+            lipsync=VisemeTrack.load(sam.bundle / "takes" / "take-1.visemes.json"))
 self.wait(4)
 ```
 
-Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the puppet's `.toml`, so every scene uses them.
+Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 
 The preview is drawn with Manim itself (with a cached-path camera), so it looks exactly like your render.
 
@@ -208,7 +244,7 @@ sam.set_limits(head_x=0.05, head_y=0.03, head_turn=0.4)
 * Head position is measured in head heights and angles in degrees.
 * The defaults are `head_x ±0.12`, `head_y ±0.06`, `head_tilt ±25`, `body_tilt ±15`.
 
-**In the puppet file**, use `[strength]` and `[limits]` tables. In `[ranges]`:
+**In `puppet.toml`**, use `[strength]` and `[limits]` tables. In `[ranges]`:
 
 * `parallax` sets how far features slide when the head turns (default `0.06`).
 * `view_threshold` sets the `|head_turn|` at which the head switches to a profile view (default `0.5`). Raise it to stay frontal longer.
@@ -218,12 +254,12 @@ sam.set_limits(head_x=0.05, head_y=0.03, head_turn=0.4)
 This works like Character Animator's *Breathe* behaviour: the chest slowly swells and relaxes. The head and arms ride up and down with it.
 
 ```python
-sam = Puppet("sam.puppet.toml", breathing=True)
+sam = Puppet("Sam.pupp", breathing=True)
 sam.breathing(rate=13, depth=0.02)   # breaths per minute; 0.02 = 102% at full breath
 ```
 
 * **Which layer breathes:** the first layer named `Breathe`, `Chest`, `Jacket`, `Shirt`, `Torso` or `Body`. Anything drawn entirely on top of it, such as lapels, breathes too.
-* **In the puppet file:** set `[breathe] layer = "..."` and `rate = ...`. A `[breathe]` table turns breathing on by default.
+* **In `puppet.toml`:** set `[breathe] layer = "..."` and `rate = ...`. A `[breathe]` table turns breathing on by default.
 * **Setting it by hand:** `breathe` is also a pose channel from 0 to 1, so `SetPose(sam, breathe=1)` is a deep breath in. Auto-breathing adds to it.
 
 For IK there are three tools:
@@ -255,8 +291,8 @@ The chest layers (the breathing layers) bend from the hips instead of moving as 
 uv sync --all-extras && uv run pytest
 uv run manim -pql examples/sam_demo.py SamDemo        # the example avatar
 uv run manim -pql examples/ollie_demo.py OllieDemo    # tentacles: mesh deformation
-python examples/assets/make_sam.py                    # rebuild sam.svg
-python examples/assets/make_ollie.py                  # rebuild ollie.svg
+python examples/assets/make_sam.py                    # rebuild sam.pupp/artwork.svg
+python examples/assets/make_ollie.py                  # rebuild ollie.pupp/artwork.svg
 ```
 
 ## Licence

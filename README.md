@@ -1,5 +1,7 @@
 # manim-puppet
 
+[![Tests](https://github.com/christopher-hampson/manim-puppet/actions/workflows/tests.yml/badge.svg)](https://github.com/christopher-hampson/manim-puppet/actions/workflows/tests.yml)
+
 ![Sam and Ollie, the example characters](https://raw.githubusercontent.com/christopher-hampson/manim-puppet/main/docs/characters.png)
 
 Character Animator-style puppets for [Manim](https://www.manim.community/):
@@ -423,6 +425,8 @@ uv run manim -pql examples/ollie_demo.py OllieDemo    # tentacles: mesh deformat
 python examples/assets/make_sam.py                    # rebuild sam.pupp/artwork.svg
 python examples/assets/make_ollie.py                  # rebuild ollie.pupp/artwork.svg
 ```
+
+Every push to `main` and every pull request runs the tests on Python 3.12, 3.13 and 3.14, and renders both examples ([`tests.yml`](.github/workflows/tests.yml)). Publishing a release runs the tests again before uploading to PyPI ([`release.yml`](.github/workflows/release.yml)).
 
 ## Licence
 

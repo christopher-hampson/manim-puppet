@@ -6,11 +6,27 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = ["manim", "animation", "puppet", "character-animator", "lip-sync", "motion-capture", "inverse-kinematics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Video",
+]
 dependencies = [
     "manim>=0.22.1",
     "numpy>=2.5.5",
     "zstandard>=0.26.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/christopher-hampson/manim-puppet"
+Source = "https://github.com/christopher-hampson/manim-puppet"
+Issues = "https://github.com/christopher-hampson/manim-puppet/issues"
 
 [project.optional-dependencies]
 mocap = [

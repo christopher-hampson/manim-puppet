@@ -11,7 +11,10 @@ ASSETS = Path(__file__).parents[1] / "examples" / "assets"
 
 @pytest.fixture(scope="module")
 def ollie():
-    return Puppet(ASSETS / "ollie.pupp", breathing=False)
+    p = Puppet(ASSETS / "ollie.pupp", breathing=False)
+    for name in p.dangles:  # these tests are about IK and the mesh: no physics
+        p.dangle(name, enabled=False)
+    return p.render()
 
 
 def _square_mesh():

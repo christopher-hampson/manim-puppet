@@ -60,3 +60,62 @@ effector = "Handle B3 4"
 segments = []
 joints = ["Handle B4 0", "Handle B4 1", "Handle B4 2", "Handle B4 3"]
 effector = "Handle B4 4"
+
+# Dangle: the tentacles drift underwater and trail behind when Ollie moves.
+# Little gravity, soft springs and a gusty current. A tentacle that reaches
+# for something is driven by IK, and goes back to drifting when released.
+[dangle.front_1]
+gravity = 0.5
+stiffness = 40
+damping = 3
+wind = 0.6
+gusts = 1.0
+
+[dangle.front_2]
+gravity = 0.5
+stiffness = 40
+damping = 3
+wind = -0.5
+gusts = 1.0
+
+[dangle.front_3]
+gravity = 0.5
+stiffness = 40
+damping = 3
+wind = 0.5
+gusts = 1.0
+
+[dangle.front_4]
+gravity = 0.5
+stiffness = 40
+damping = 3
+wind = -0.6
+gusts = 1.0
+
+[dangle.back_1]
+gravity = 0.4
+stiffness = 34
+damping = 2.6
+wind = 0.5
+gusts = 1.0
+
+[dangle.back_2]
+gravity = 0.4
+stiffness = 34
+damping = 2.6
+wind = -0.6
+gusts = 1.0
+
+[dangle.back_3]
+gravity = 0.4
+stiffness = 34
+damping = 2.6
+wind = 0.6
+gusts = 1.0
+
+[dangle.back_4]
+gravity = 0.4
+stiffness = 34
+damping = 2.6
+wind = -0.5
+gusts = 1.0

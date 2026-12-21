@@ -15,6 +15,7 @@ from .naming import (BREATHE_NAMES, DEFAULT_LIMITS, LIMB_TEMPLATES, PARALLAX, RO
                      VIEW_NAMES, VISEME_FALLBACKS,
                      canonical_viseme, is_handle_name, norm)
 from . import bundle as _bundle
+from .dangle import DangleChain, DangleSettings
 from .deform import LayerMesh
 from .svg_tree import LayeredSVG
 from .tracks import MotionTrack, Pose, VisemeTrack
@@ -142,6 +143,7 @@ class Puppet(VGroup):
         self._find_views()
         self._find_swaps()
         self._find_limbs()
+        self._find_dangles()
         self._build_meshes()
         self._measure()
         self._find_breathing()
@@ -408,6 +410,58 @@ class Puppet(VGroup):
                 self.limbs[name] = limb
             elif not spec["auto"]:
                 raise ValueError(f"limb {name!r}: could not find its layers/handles")
+
+    def _find_dangles(self):
+        """``[dangle.<name>]``: an existing limb, or a new chain (same keys as
+        ``[limbs]``), plus physics settings."""
+        self.dangles: dict[str, DangleChain] = {}
+        self._dangle_time: float | None = None
+        H = getattr(self, "head_size", None)
+        for name, spec in self.config.get("dangle", {}).items():
+            spec = dict(spec)
+            settings = {k: spec.pop(k) for k in list(spec) if k in DangleSettings.keys()}
+            if name not in self.limbs:
+                if "segments" not in spec and "joints" not in spec:
+                    raise ValueError(f"[dangle.{name}]: no limb {name!r}; give its segments or joints")
+                wrap = lambda v: [(x,) if isinstance(x, str) else tuple(x) for x in v]
+                limb = self._build_limb(name, {
+                    "segments": wrap(spec.get("segments", [])), "joints": wrap(spec.get("joints", [])),
+                    "effector": (spec["effector"],) if isinstance(spec.get("effector"), str)
+                    else tuple(spec.get("effector", ())),
+                    "attach": wrap(spec.get("attach", [])), "bend": 1.0})
+                if limb is None:
+                    raise ValueError(f"[dangle.{name}]: could not find its layers/handles")
+                self.limbs[name] = limb
+            elif set(spec) - {"limb"}:
+                raise ValueError(f"[dangle.{name}]: unknown settings {sorted(set(spec) - {'limb'})}")
+            self.dangles[name] = DangleChain(self.limbs[name].rest_joints,
+                                             DangleSettings().update(**settings), H or 1.0,
+                                             phase=len(self.dangles) * 1.7)
+
+    def dangle(self, limb: str, **settings) -> "Puppet":
+        """Make a limb dangle, or change its settings: ``dangle("tail", gravity=6, wind=1)``.
+
+        Settings: ``stiffness``, ``damping``, ``gravity``, ``wind``, ``gusts``,
+        ``root_stiffness``, ``enabled``. See :mod:`manim_puppet.dangle`."""
+        if limb not in self.limbs:
+            raise KeyError(f"no limb {limb!r}; puppet has {sorted(self.limbs)}")
+        if limb in self.dangles:
+            self.dangles[limb].settings.update(**settings)
+        else:
+            self.dangles[limb] = DangleChain(self.limbs[limb].rest_joints,
+                                             DangleSettings().update(**settings), self.head_size,
+                                             phase=len(self.dangles) * 1.7)
+        return self
+
+    def settle(self) -> "Puppet":
+        """Put every dangle back to its drawn shape, at rest."""
+        for chain in self.dangles.values():
+            chain.pos = None
+        self._dangle_time = None
+        return self.render()
+
+    def _active_dangles(self) -> bool:
+        return any(c.settings.enabled for c in self.dangles.values())
 
     @staticmethod
     def _rest_bend(J, default):
@@ -729,6 +783,8 @@ class Puppet(VGroup):
         self.ranges = {"brow": 0.06, "brow_down": 0.5, "brow_angle": 18.0, "brow_link": 0.6, "parallax": 0.06, "nod": 0.04, "gaze": 0.85,
                        "view_threshold": 0.5, "breathe": 0.02}
         self.ranges.update(self.config.get("ranges", {}))
+        for chain in self.dangles.values():   # physics is in head heights
+            chain.scale = self.head_size
 
     # ------------------------------------------------------------ placement
     def placement(self) -> np.ndarray:
@@ -1070,7 +1126,8 @@ class Puppet(VGroup):
         self._solutions = {}
         self._lifts = {}
         P_inv = np.linalg.inv(self.placement())
-        for name, target in self.all_limb_targets().items():
+        targets = self.all_limb_targets()
+        for name, target in targets.items():
             limb = self.limbs[name]
             base = world[limb.parent] if limb.parent else I3
             root = _apply(base, limb.rest_joints[0])
@@ -1089,13 +1146,29 @@ class Puppet(VGroup):
                 sol = ik.solve_chain(limb.rest_joints, tgt, root=root + lift, bend=bend,
                                      previous=sol)
             limb.last_solution = sol
-            mats = ik.segment_transforms(limb.rest_joints, sol)
-            self._solutions[name] = (sol, mats)
-            for seg, M in zip(limb.segments, mats):
-                overrides[seg] = M @ local.get(seg, I3)
-            for a in limb.attach:
-                overrides[a] = mats[-1] @ local.get(a, I3)
+            if name in self.dangles:            # held by IK: physics carries on from here
+                self.dangles[name].follow(sol)
+            self._use_solution(limb, sol, local, overrides)
+        # dangles that nothing holds swing on their own, from the layer they hang on
+        dt = 0.0 if self._dangle_time is None else self.time - self._dangle_time
+        self._dangle_time = self.time
+        for name, chain in self.dangles.items():
+            if name in targets or not chain.settings.enabled:
+                continue
+            limb = self.limbs[name]
+            frame = world[limb.parent] if limb.parent else I3
+            sol = chain.pos.copy() if dt <= 0 and chain.pos is not None else chain.step(dt, frame, self.time)
+            limb.last_solution = None
+            self._use_solution(limb, np.array(sol), local, overrides)
         return overrides
+
+    def _use_solution(self, limb, sol, local, overrides):
+        mats = ik.segment_transforms(limb.rest_joints, sol)
+        self._solutions[limb.name] = (sol, mats)
+        for seg, M in zip(limb.segments, mats):
+            overrides[seg] = M @ local.get(seg, I3)
+        for a in limb.attach:
+            overrides[a] = mats[-1] @ local.get(a, I3)
 
     def render(self) -> "Puppet":
         """Recompute every shape from the rest artwork and the current pose."""
@@ -1109,7 +1182,7 @@ class Puppet(VGroup):
         world = self._worlds(local, {})
         self._solutions = {}
         self._lifts = {}
-        if self.all_limb_targets():
+        if self.all_limb_targets() or self._active_dangles():
             world = self._worlds(local, self._solve_limbs(world, local))
         self._last_world = world
         deformed = self._deform_meshes(world)
@@ -1178,6 +1251,8 @@ class Puppet(VGroup):
         if limb in self.all_limb_targets():
             self._solve_limbs(world, local)
             return self.to_scene(self._solutions[limb][0][-1])
+        if limb in self.dangles and limb in getattr(self, "_solutions", {}):
+            return self.to_scene(self._solutions[limb][0][-1])   # swinging
         return self.to_scene(self._rest_end_rest_frame(lb, world))
 
     def limb_ends_fast(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -1338,6 +1413,10 @@ class Puppet(VGroup):
                     else f"mesh '{self.nodes[lb.mesh].name}' bent at {len(lb.rest_joints)} handles")
             att = ", ".join(self.nodes[a].name for a in lb.attach)
             lines.append(f"  limb {name}: {segs}" + (f" (+ {att})" if att else ""))
+        for name, chain in self.dangles.items():
+            st = chain.settings
+            lines.append(f"  dangle {name}: gravity {st.gravity:g}, stiffness {st.stiffness:g}, "
+                         f"damping {st.damping:g}, wind {st.wind:g}" + ("" if st.enabled else " (off)"))
         for layer, info in self.meshes.items():
             m = info["mesh"].mesh
             lines.append(f"  mesh {self.nodes[layer].name}: {len(m.vertices)} vertices, "

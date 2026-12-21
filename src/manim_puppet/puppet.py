@@ -20,6 +20,9 @@ from .svg_tree import LayeredSVG
 from .tracks import MotionTrack, Pose, VisemeTrack
 
 I3 = np.eye(3)
+#: strengths that are not pose channels: "arms" scales tracked arms (arm.* channels)
+EXTRA_STRENGTH = ("arms",)
+_ARM_SIDES = ("screen_left", "screen_right")
 _ANCHOR = 0.1  # size of the placement anchor's unit vectors
 _ANCHOR_FRAC = 0.25  # anchors: points farther than this x (2 x longest bone) from all bones
 
@@ -145,9 +148,12 @@ class Puppet(VGroup):
         self.strength: dict[str, float] = {**self.config.get("strength", {}), **(strength or {})}
         self.limits: dict[str, float] = {**DEFAULT_LIMITS, **self.config.get("limits", {}),
                                          **(limits or {})}
-        for k in list(self.strength) + list(self.limits):
+        for k in list(self.strength):
+            if k not in Pose.numeric_fields() and k not in EXTRA_STRENGTH:
+                raise ValueError(f"unknown pose channel {k!r} in strength")
+        for k in list(self.limits):
             if k not in Pose.numeric_fields():
-                raise ValueError(f"unknown pose channel {k!r} in strength/limits")
+                raise ValueError(f"unknown pose channel {k!r} in limits")
         bcfg = self.config.get("breathe", {})
         self._breathing = bcfg.get("enabled", True) if breathing is None and bcfg else bool(breathing)
         self.breath_rate = float(bcfg.get("rate", 13.0))      # breaths per minute
@@ -158,6 +164,12 @@ class Puppet(VGroup):
         # set by a playing take: dragged limbs (rest coordinates) and triggers
         self._perf_limbs: dict[str, np.ndarray] = {}
         self._perf_swaps: dict[str, str | None] = {}
+        #: tracked arms set live (``track_arms``) and by a playing take:
+        #: {limb: (wrist, elbow)} relative to the shoulder, in arm lengths, y up
+        self.arm_tracking: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._perf_arms: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._tracked_now: dict[str, tuple[np.ndarray, float]] = {}
+        self._arm_bend: dict[str, float] = {}
         self.time = 0.0
         self._performance: _Performance | None = None
         self._blink_auto = auto_blink
@@ -783,10 +795,11 @@ class Puppet(VGroup):
 
     def _performance_extras(self, motion: MotionTrack, t: float):
         """Dragged limbs (``limb.<name>.x/y/on``) and triggers (``swap.<set>``) of a take."""
-        names = [k for k in motion.channels if k.startswith(("limb.", "swap."))]
+        names = [k for k in motion.channels if k.startswith(("limb.", "swap.", "arm."))]
         if not names:
             return
         v = motion.sample(t, only=names)
+        self._perf_arms = self.arms_from_channels(v)
         limbs, swaps = {}, {}
         for name in self.limbs:
             on = v.get(f"limb.{name}.on")
@@ -799,12 +812,75 @@ class Puppet(VGroup):
                 swaps[key] = opts[i] if 0 <= i < len(opts) else None
         self._perf_limbs, self._perf_swaps = limbs, swaps
 
+    # ---------------------------------------------------------- tracked arms
+    def arm_sides(self) -> dict[str, str]:
+        """Which arm limb shows on which side of the screen: ``{"screen_left": "right_arm", ...}``."""
+        arms = [n for n in ("left_arm", "right_arm") if n in self.limbs]
+        arms.sort(key=lambda n: self.limbs[n].rest_joints[0][0])
+        if len(arms) == 1:  # a lone arm: by which side of the body it is on
+            mid = self._rest_bounds(self.tree.root_key)
+            side = "screen_left" if self.limbs[arms[0]].rest_joints[0][0] < (mid[0][0] + mid[1][0]) / 2 \
+                else "screen_right"
+            return {side: arms[0]}
+        return dict(zip(_ARM_SIDES, arms))
+
+    def arms_from_channels(self, values: dict) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """``arm.<side>.*`` channel values -> ``{limb: (wrist, elbow)}`` for visible arms."""
+        out = {}
+        for side, limb in self.arm_sides().items():
+            k = f"arm.{side}."
+            if values.get(k + "on", 0.0) >= 0.5 and k + "x" in values:
+                out[limb] = (np.array([values[k + "x"], values[k + "y"]], float),
+                             np.array([values.get(k + "ex", 0.0), values.get(k + "ey", 0.0)], float))
+        return out
+
+    def track_arms(self, values: dict | None) -> "Puppet":
+        """Pose the arms from live ``arm.*`` values (as :class:`~manim_puppet.mocap.ArmSolver`
+        gives them). ``None`` lets them go."""
+        self.arm_tracking = self.arms_from_channels(values) if values else {}
+        return self
+
+    def _arm_length(self, limb) -> float:
+        return float(np.linalg.norm(np.diff(limb.rest_joints, axis=0), axis=1).sum())
+
+    def _tracked_arm(self, name: str, wrist, elbow) -> tuple[np.ndarray, float]:
+        """Strength-scaled wrist offset (rest units, from the shoulder) and elbow bend."""
+        lb = self.limbs[name]
+        L = self._arm_length(lb)
+        rest_w = (lb.rest_joints[-1] - lb.rest_joints[0]) / L
+        s = float(self.strength.get("arms", 1.0))
+        w = rest_w + s * (np.asarray(wrist) - rest_w)
+        n = float(np.linalg.norm(w))
+        if n > 0.999:
+            w = w * 0.999 / n
+        bend = self._arm_bend.get(name, lb.bend)
+        if len(lb.rest_joints) == 3:
+            cross = float(w[0] * elbow[1] - w[1] * elbow[0])
+            if abs(cross) > 0.04:              # a clearly bent elbow sets the side (hysteresis)
+                bend = float(np.sign(cross))
+        self._arm_bend[name] = bend
+        return w * L, bend
+
     def all_limb_targets(self) -> dict[str, np.ndarray]:
-        """Pinned limbs plus limbs dragged in a playing take (scene points)."""
-        out = dict(self.limb_targets)
+        """Pinned limbs, limbs dragged in a playing take and tracked arms (scene points).
+
+        Pins and drags win over tracking."""
+        tracked = dict(self.arm_tracking)
+        if self._performance is not None:
+            tracked.update(self._perf_arms)
+        self._tracked_now = {}
+        out = {}
+        for name, (wrist, elbow) in tracked.items():
+            if name in self.limbs:
+                off, bend = self._tracked_arm(name, wrist, elbow)
+                self._tracked_now[name] = (off, bend)
+                out[name] = self.to_scene(np.array([*(self.limbs[name].rest_joints[0] + off), 0.0]))
+        out.update(self.limb_targets)
         if self._performance is not None:
             for name, p in self._perf_limbs.items():
                 out[name] = self.to_scene(p)
+        for name in set(self.limb_targets) | (set(self._perf_limbs) if self._performance else set()):
+            self._tracked_now.pop(name, None)
         return out
 
     def _limit(self, pose: Pose) -> Pose:
@@ -821,7 +897,7 @@ class Puppet(VGroup):
         """How strongly recorded performances move each channel, e.g.
         ``set_strength(head_turn=0.5, head_x=0.3)`` (1 = as recorded)."""
         for k in strength:
-            if k not in Pose.numeric_fields():
+            if k not in Pose.numeric_fields() and k not in EXTRA_STRENGTH:
                 raise ValueError(f"unknown pose channel {k!r}")
         self.strength.update(strength)
         return self.render()
@@ -999,12 +1075,18 @@ class Puppet(VGroup):
             base = world[limb.parent] if limb.parent else I3
             root = _apply(base, limb.rest_joints[0])
             tgt = _apply(P_inv, target)
-            sol = ik.solve_chain(limb.rest_joints, tgt, root=root, bend=limb.bend,
+            bend = limb.bend
+            if name in self._tracked_now:  # tracked arm: reach from where the shoulder is now
+                off, bend = self._tracked_now[name]
+                tgt = root + off
+            sol = ik.solve_chain(limb.rest_joints, tgt, root=root, bend=bend,
                                  previous=limb.last_solution)
             lift = self._arm_lift(limb, sol, root)
             if np.any(lift):
                 self._lifts[name] = (root.copy(), lift)
-                sol = ik.solve_chain(limb.rest_joints, tgt, root=root + lift, bend=limb.bend,
+                if name in self._tracked_now:
+                    tgt = root + lift + off
+                sol = ik.solve_chain(limb.rest_joints, tgt, root=root + lift, bend=bend,
                                      previous=sol)
             limb.last_solution = sol
             mats = ik.segment_transforms(limb.rest_joints, sol)
@@ -1145,7 +1227,7 @@ class Puppet(VGroup):
         """
         dur = max(lipsync.duration if lipsync else 0, motion.duration if motion else 0)
         self._performance = _Performance(lipsync, motion, self.time, dur, loop)
-        self._perf_limbs, self._perf_swaps = {}, {}
+        self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}
         return dur
 
     # ---------------------------------------------------------- bundle files
@@ -1177,7 +1259,7 @@ class Puppet(VGroup):
 
     def stop(self) -> "Puppet":
         self._performance = None
-        self._perf_limbs, self._perf_swaps = {}, {}
+        self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}
         return self.render()
 
     def auto_blink(self, on: bool = True) -> "Puppet":

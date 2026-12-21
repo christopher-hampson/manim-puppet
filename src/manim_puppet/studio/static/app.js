@@ -34,7 +34,8 @@ function toast(text, error = false) {
 // ---------------------------------------------------------------- properties
 const ARM = [
   ["face", "Face"], ["eyebrows", "Eyebrows"], ["gaze", "Eye Gaze"], ["blink", "Blink"],
-  ["mouth", "Mouth (camera)"], ["lipsync", "Lip Sync"], ["dragger", "Dragger"], ["triggers", "Triggers"],
+  ["mouth", "Mouth (camera)"], ["lipsync", "Lip Sync"], ["arms", "Arms"], ["dragger", "Dragger"],
+  ["triggers", "Triggers"],
 ];
 
 // [label, path, min, max, step, format]
@@ -77,6 +78,10 @@ const PROPS = [
     ["Follow turn", "body.follow_turn", 0, 1, 0.05, "pct"],
     ["Lag (seconds)", "body.lag", 0, 0.5, 0.01, "num"],
     ["Shoulder lift", "body.shoulder_lift", 0, 0.15, 0.005, "num"],
+  ]},
+  {title: "Arms (body tracking)", toggle: "arms.enabled", items: [
+    ["Strength", "arms.strength", 0, 1.5, 0.05, "pct"],
+    ["Smoothing", "arms.smoothing", 0, 1, 0.05, "pct"],
   ]},
   {title: "Dragger", items: [
     ["Hold in place after drag", "dragger.hold", "check"],

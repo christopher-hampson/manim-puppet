@@ -1,13 +1,23 @@
-"""Face motion capture: webcam or video -> :class:`MotionTrack`.
+"""Face and arm motion capture: webcam or video -> :class:`MotionTrack`.
 
 Needs the ``mocap`` extra (``uv add 'manim-puppet[mocap]'``), which brings in
-MediaPipe and OpenCV. The MediaPipe face model (~4 MB) is downloaded once to
+MediaPipe and OpenCV. Tracking is done by MediaPipe's open-source models
+(Face Landmarker, and Pose Landmarker for arms), downloaded once to
 ``~/.cache/manim-puppet``.
 
-Recorded channels (all :class:`~manim_puppet.Pose` fields):
+Recorded face channels (all :class:`~manim_puppet.Pose` fields):
 head_x, head_y, head_tilt, head_turn, head_nod, head_scale,
 brow_left, brow_right, brow_angle_left, brow_angle_right, gaze_x, gaze_y, blink_left, blink_right,
 mouth_open, smile.
+
+Arm channels (with ``arms=True``), for the arm on each side of the screen,
+``arm.screen_left.*`` and ``arm.screen_right.*``:
+
+* ``x``, ``y``: the wrist, relative to the shoulder, in arm lengths (x to
+  screen right, y up), so a take fits any puppet's arms;
+* ``ex``, ``ey``: the elbow, the same way (it picks which way the elbow bends);
+* ``on``: 1 while the arm is visible, 0 when it is out of frame (the puppet's
+  arm then hangs at rest).
 
 Interactive keys in the preview window:
 ``R`` start/stop recording, ``C`` recalibrate the neutral face,
@@ -23,10 +33,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .tracks import MotionTrack
+from .tracks import MotionTrack, Pose
 
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/"
              "face_landmarker/float16/1/face_landmarker.task")
+POSE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+                  "pose_landmarker_full/float16/1/pose_landmarker_full.task")
 CACHE = Path.home() / ".cache" / "manim-puppet"
 
 # landmark indices (MediaPipe face mesh)
@@ -37,13 +49,30 @@ CHANNELS = ("head_x", "head_y", "head_tilt", "head_turn", "head_nod", "head_scal
             "mouth_open", "smile")
 
 
-def model_path() -> Path:
-    path = CACHE / "face_landmarker.task"
+ARM_SIDES = ("screen_left", "screen_right")
+ARM_CHANNELS = tuple(f"arm.{side}.{k}" for side in ARM_SIDES for k in ("x", "y", "ex", "ey", "on"))
+
+# MediaPipe pose landmarks: (shoulder, elbow, wrist) of the subject's left and right arm
+_POSE_ARMS = ((11, 13, 15), (12, 14, 16))
+
+
+def _download(url: str, name: str, what: str) -> Path:
+    path = CACHE / name
     if not path.exists():
         CACHE.mkdir(parents=True, exist_ok=True)
-        print(f"Downloading MediaPipe face model to {path} ...")
-        urllib.request.urlretrieve(MODEL_URL, path)
+        print(f"Downloading MediaPipe {what} model to {path} ...")
+        tmp = path.with_suffix(".part")
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(path)
     return path
+
+
+def model_path() -> Path:
+    return _download(MODEL_URL, "face_landmarker.task", "face")
+
+
+def pose_model_path() -> Path:
+    return _download(POSE_MODEL_URL, "pose_landmarker_full.task", "pose")
 
 
 class FaceSolver:
@@ -170,6 +199,101 @@ class FaceTracker:
         self._lm.close()
 
 
+class ArmSolver:
+    """Turns MediaPipe pose landmarks into puppet-independent arm channels.
+
+    Positions are measured from the shoulder and divided by the performer's
+    arm length (the longest shoulder-elbow-wrist length seen so far, at least
+    1.1 x the shoulder width), so a fully stretched arm reaches 1.0 whatever
+    the camera distance. Arms are named by the side of the screen they show
+    on: ``mirror=True`` (the default) works like a mirror, as the face does,
+    so raising the arm on your left moves the puppet's arm on screen-left.
+    """
+
+    def __init__(self, mirror: bool = True, min_visibility: float = 0.5):
+        self.mirror = mirror
+        self.min_visibility = min_visibility
+        self.reset_calibration()
+
+    def reset_calibration(self):
+        self._length: dict[str, float] = {}
+
+    @staticmethod
+    def measure(landmarks, width: int, height: int) -> list[dict]:
+        """Pixel positions and visibility of each arm's shoulder, elbow and wrist."""
+        arms = []
+        for joints in _POSE_ARMS:
+            pts = [np.array([landmarks[i].x * width, landmarks[i].y * height]) for i in joints]
+            vis = min(float(getattr(landmarks[i], "visibility", 1.0) or 0.0) for i in joints)
+            arms.append({"shoulder": pts[0], "elbow": pts[1], "wrist": pts[2], "visibility": vis,
+                         "width": width})
+        return arms
+
+    def solve(self, arms: list[dict]) -> dict:
+        out = {f"arm.{side}.on": 0.0 for side in ARM_SIDES}
+        if not arms:
+            return out
+        flip = (lambda p: np.array([p[0], p[1]])) if not self.mirror else \
+            (lambda p: np.array([arms[0]["width"] - p[0], p[1]]))
+        shown = [{k: flip(a[k]) for k in ("shoulder", "elbow", "wrist")} | {"visibility": a["visibility"]}
+                 for a in arms]
+        shown.sort(key=lambda a: a["shoulder"][0])            # by shoulder, left of screen first
+        shoulder_w = float(np.linalg.norm(shown[1]["shoulder"] - shown[0]["shoulder"])) if len(shown) > 1 else 0.0
+        for side, a in zip(ARM_SIDES, shown):
+            s, e, w = a["shoulder"], a["elbow"], a["wrist"]
+            seen = float(np.linalg.norm(e - s) + np.linalg.norm(w - e))
+            length = max(self._length.get(side, 0.0), seen, 1.1 * shoulder_w, 1e-6)
+            self._length[side] = length
+            up = lambda v: np.array([v[0], -v[1]]) / length   # image y points down
+            dw, de = up(w - s), up(e - s)
+            out.update({f"arm.{side}.x": float(dw[0]), f"arm.{side}.y": float(dw[1]),
+                        f"arm.{side}.ex": float(de[0]), f"arm.{side}.ey": float(de[1]),
+                        f"arm.{side}.on": 1.0 if a["visibility"] >= self.min_visibility else 0.0})
+        return out
+
+
+class PoseTracker:
+    """Thin wrapper around MediaPipe's PoseLandmarker in video mode."""
+
+    def __init__(self):
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        opts = vision.PoseLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(pose_model_path())),
+            running_mode=vision.RunningMode.VIDEO, num_poses=1,
+            min_pose_detection_confidence=0.5, min_tracking_confidence=0.5)
+        self._lm = vision.PoseLandmarker.create_from_options(opts)
+        self._last_ms = -1
+
+    def detect(self, frame_bgr, t_seconds: float):
+        """Return the 33 pose landmarks (normalised image coordinates) or ``None``."""
+        import cv2
+        import mediapipe as mp
+
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        ms = max(int(t_seconds * 1000), self._last_ms + 1)
+        self._last_ms = ms
+        res = self._lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
+        return res.pose_landmarks[0] if res.pose_landmarks else None
+
+    def close(self):
+        self._lm.close()
+
+
+def draw_arms(frame, landmarks, mirror: bool):
+    """Shoulder-elbow-wrist lines on the (possibly mirrored) preview image."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    for joints in _POSE_ARMS:
+        pts = [(int(((1 - landmarks[i].x) if mirror else landmarks[i].x) * w), int(landmarks[i].y * h))
+               for i in joints]
+        cv2.line(frame, pts[0], pts[1], (255, 170, 60), 3, cv2.LINE_AA)
+        cv2.line(frame, pts[1], pts[2], (255, 170, 60), 3, cv2.LINE_AA)
+        for p in pts:
+            cv2.circle(frame, p, 5, (255, 120, 0), -1, cv2.LINE_AA)
+
+
 def _draw(frame, landmarks, values, recording, calibrating, n_frames):
     import cv2
 
@@ -191,8 +315,9 @@ def _draw(frame, landmarks, values, recording, calibrating, n_frames):
 
 def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
            calibrate: float = 1.0, duration: float | None = None, smooth: float = 0.06,
-           gains: dict | None = None, autostart: bool | None = None) -> MotionTrack:
-    """Record a face performance.
+           gains: dict | None = None, autostart: bool | None = None,
+           arms: bool = False) -> MotionTrack:
+    """Record a face performance, and optionally the arms.
 
     Parameters
     ----------
@@ -211,6 +336,9 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
     autostart
         Start recording right after calibration. Defaults to ``True`` for
         video files and when there is no preview, else wait for ``R``.
+    arms
+        Also track the arms (MediaPipe Pose Landmarker) into the
+        ``arm.*`` channels described above.
     """
     import cv2
 
@@ -223,7 +351,11 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
         autostart = is_file or not preview
     tracker = FaceTracker()
     solver = FaceSolver(mirror=mirror, gains=gains)
+    body = PoseTracker() if arms else None
+    arm_solver = ArmSolver(mirror=mirror)
+    channels = CHANNELS + (ARM_CHANNELS if arms else ())
     times, rows = [], []
+    last_arms = {k: 0.0 for k in ARM_CHANNELS}
     recording = False
     rec_start = None
     t0 = time.monotonic()
@@ -237,6 +369,12 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
             t = frame_i / fps if is_file else time.monotonic() - t0
             frame_i += 1
             found = tracker.detect(frame, t)
+            pose_lms = body.detect(frame, t) if body else None
+            if body:
+                arm_vals = arm_solver.solve(
+                    ArmSolver.measure(pose_lms, frame.shape[1], frame.shape[0]) if pose_lms else [])
+                # out of frame: keep the last position, switched off (the arm eases to rest)
+                last_arms = {**last_arms, **arm_vals}
             values = {}
             calibrating = t < calib_until
             if found:
@@ -251,10 +389,16 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                     values = solver.solve(m)
                     if recording:
                         times.append(t - rec_start)
-                        rows.append([values[k] for k in CHANNELS])
-            elif recording and rows:  # face lost: hold the last values
-                times.append(t - rec_start)
-                rows.append(rows[-1])
+                        rows.append([values[k] for k in CHANNELS] + [last_arms[k] for k in channels[len(CHANNELS):]])
+            elif body and pose_lms or recording and rows:
+                # no face (lost, or too small to track): hold the last face values, or
+                # neutral ones, so an arms-only take still records
+                if autostart and not recording and rec_start is None and not calibrating:
+                    recording, rec_start = True, t
+                if recording:
+                    face = rows[-1][:len(CHANNELS)] if rows else [getattr(Pose(), k) for k in CHANNELS]
+                    times.append(t - rec_start)
+                    rows.append(face + [last_arms[k] for k in channels[len(CHANNELS):]])
             if preview:
                 shown = cv2.flip(frame, 1) if mirror else frame
                 if found:
@@ -264,6 +408,8 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                             def __init__(s, lm): s.x, s.y = 1 - lm.x, lm.y
                         lms = [_L(lm) for lm in lms]
                     _draw(shown, lms, values, recording, calibrating, len(rows))
+                if pose_lms:
+                    draw_arms(shown, pose_lms, mirror)
                 cv2.imshow("manim-puppet mocap", shown)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
@@ -276,18 +422,21 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                         rec_start = t - (times[-1] if times else 0)
                 if key == ord("c"):
                     solver.reset_calibration()
+                    arm_solver.reset_calibration()
                     calib_until = t + calibrate
             if duration and recording and t - rec_start >= duration:
                 break
     finally:
         cap.release()
         tracker.close()
+        if body:
+            body.close()
         if preview:
             cv2.destroyAllWindows()
     if not rows:
-        raise RuntimeError("no face frames were recorded")
+        raise RuntimeError("nothing was recorded (no face" + (" or body" if arms else "") + " found)")
     arr = np.asarray(rows, float)
-    track = MotionTrack(times, {k: arr[:, i] for i, k in enumerate(CHANNELS)},
+    track = MotionTrack(times, {k: arr[:, i] for i, k in enumerate(channels)},
                         meta={"source": str(source), "mirror": mirror, "fps": fps,
                               "recorded": time.strftime("%Y-%m-%d %H:%M:%S")})
     track = track.smoothed(smooth)

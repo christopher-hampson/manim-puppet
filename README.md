@@ -7,6 +7,7 @@ Character Animator-style puppets for [Manim](https://www.manim.community/):
 * **SVG puppets.** Layered artwork is rigged automatically from Character Animator layer names.
 * **Automatic lip sync.** Pass an MP3, WAV or other audio file and get a viseme track. A builtin analyser is included, and [Rhubarb](https://github.com/DanielSWolf/rhubarb-lip-sync) is used if it's installed.
 * **Face motion capture.** Record head position, tilt and turn, eyebrows, gaze, blinks and mouth from a webcam or video file. Takes save to JSON so you can replay them in any scene.
+* **Arm tracking.** Your arms drive the puppet's arms through IK, using [MediaPipe Pose](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker). The elbow bends the way yours does. See [Arm tracking](#arm-tracking).
 * **Inverse kinematics.** Move hands and feet to points and the arms and legs solve themselves. Limbs can also be pinned in place, like a *Fixed* handle in Character Animator.
 * **Automatic mesh deformation.** A limb drawn as one continuous shape bends smoothly at its joints, the way Character Animator's mesh warp works. Long chains (tails, tentacles) keep their drawn curve as they bend. The output is still sharp vector art.
 * **Character Animator import.** `manim-puppet import Character.puppet` converts the puppet's Illustrator artwork and recorded takes. See [below](#importing-from-adobe-character-animator).
@@ -36,7 +37,7 @@ class Talk(Scene):
 
 ```bash
 uv add manim-puppet                 # core: puppets, IK, lip sync
-uv add "manim-puppet[mocap]"        # + MediaPipe/OpenCV for face capture
+uv add "manim-puppet[mocap]"        # + MediaPipe/OpenCV for face and arm capture
 uv add "manim-puppet[studio]"       # + the recording studio
 ```
 
@@ -174,17 +175,17 @@ The studio is a local web page with a live puppet preview. It runs only on your 
 | --- | --- |
 | Scene panel with the live puppet | Live preview, about 24 fps, with breathing, blinks and the head turner |
 | Camera & Microphone panel | Camera image with tracking dots, Set Rest Pose (**P**), Mirror, mic level meter and the current viseme |
-| Face, Eye Gaze, Blink, Lip Sync, Breathe behaviours | Properties panel: an on/off switch for each, plus strength sliders, the silence threshold, the breathing rate and the Body follow settings |
+| Face, Eye Gaze, Blink, Lip Sync, Breathe behaviours | Properties panel: an on/off switch for each (Arms, for body tracking, starts off), plus strength sliders, the silence threshold, the breathing rate and the Body follow settings |
 | Head Turner | Parallax and the turn at which the profile views appear |
 | Dragger | Drag a hand in the preview and the arm follows with IK. It eases back to rest when you let go, or stays put with *Hold in place*; double-click a held hand to let go |
 | Triggers panel | Buttons and keys (**1** to **9**, **0**, **Q**…) for every swap set. Press again to go back to the default |
-| Record arming (red dots) | Choose which of Face, Eyebrows, Eye Gaze, Blink, Mouth, Lip Sync, Dragger and Triggers go into a take |
+| Record arming (red dots) | Choose which of Face, Eyebrows, Eye Gaze, Blink, Mouth, Arms, Lip Sync, Dragger and Triggers go into a take |
 | Record button, countdown | **R** records after a 0, 3 or 5 second countdown; **Space** or **Esc** stops |
 | Takes in the Timeline | Takes list: play with sound (**Space** plays the selected take), rename, delete, and **{ }** to get the Manim code for a take |
 
 Each take goes into the bundle's `takes/` folder (the studio needs the folder form of a bundle, since it saves into it):
 
-* `take-N.motion.json`: face, gaze, blinks, dragged limbs and triggers;
+* `take-N.motion.json`: face, gaze, blinks, tracked arms, dragged limbs and triggers;
 * `take-N.wav`: the microphone recording;
 * `take-N.visemes.json`: lip sync, worked out again from the whole recording, which is better than the live guess.
 
@@ -202,6 +203,35 @@ self.wait(4)
 Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 
 The preview is drawn with Manim itself (with a cached-path camera), so it looks exactly like your render.
+
+## Arm tracking
+
+Arm tracking uses Google's [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (Apache-2.0), which ships in the `mocap` extra. Its model (about 9 MB) downloads on first use to `~/.cache/manim-puppet`. It runs on the CPU and only on your computer.
+
+```bash
+manim-puppet record --arms -o wave.motion.json               # webcam: face and arms
+manim-puppet record --arms --video me.mp4 -o wave.motion.json
+```
+
+In the studio, switch on **Arms (body tracking)** in the Properties panel. The camera image shows the tracked arms in blue.
+
+How it works:
+
+* Each arm is recorded relative to its shoulder and divided by your arm length, so `1` means fully stretched however far you are from the camera. Your arm length is the longest one seen so far; press **C** (or **Set Rest Pose** in the studio) after stepping back or forward.
+* The channels are `arm.screen_left.*` and `arm.screen_right.*`: `x`, `y` for the wrist, `ex`, `ey` for the elbow (y up) and `on` (1 while the arm is in view). They name a side of the screen rather than a puppet's limb, so one take can drive any puppet.
+* The puppet's `left_arm` and `right_arm` get the screen sides they're drawn on. The wrist goes to the same place relative to the shoulder, scaled to the puppet's arm, and the IK solve bends the elbow to the side yours bends.
+* With mirroring (the default), it works like a mirror: raise the arm on your left and the arm on the left of the screen rises.
+* When an arm leaves the frame it eases back to rest. Pins and dragged limbs win over tracking.
+* A take records even when the face is too small to track (a full-body shot), with the face held neutral.
+
+Playback works like any other take. Use the `arms` strength to tone it down; `0` keeps the arms at rest:
+
+```python
+sam.set_strength(arms=0.7)
+sam.perform(motion=MotionTrack.load("wave.motion.json"))
+```
+
+For live use, pass channel values (from `mocap.ArmSolver`) straight to `sam.track_arms(values)`, and `sam.track_arms(None)` to let go.
 
 ## Pose controls
 

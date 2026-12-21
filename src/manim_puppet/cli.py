@@ -4,6 +4,7 @@
     manim-puppet lipsync voice.mp3 -o voice.visemes.json
     manim-puppet record -o take1.json            # webcam 0
     manim-puppet record --video me.mp4 -o take1.json
+    manim-puppet record --arms -o wave.motion.json   # face and arms
     manim-puppet import Character.puppet                 # from Character Animator -> Character.pupp/
     manim-puppet pack Character.pupp                     # folder -> dist/Character.pupp (one file)
     manim-puppet unpack Downloads/Character.pupp         # one file -> ./Character.pupp/ (folder)
@@ -41,7 +42,8 @@ def _record(args):
 
     source = args.video if args.video else args.camera
     track = record(source, args.output, preview=not args.no_preview, mirror=not args.no_mirror,
-                   calibrate=args.calibrate, duration=args.duration, smooth=args.smooth)
+                   calibrate=args.calibrate, duration=args.duration, smooth=args.smooth,
+                   arms=args.arms)
     print(f"{track} -> {args.output}")
 
 
@@ -117,7 +119,7 @@ def main(argv=None):
     p.add_argument("--print", action="store_true", help="print the keys")
     p.set_defaults(fn=_lipsync)
 
-    p = sub.add_parser("record", help="record face motion capture to a take file")
+    p = sub.add_parser("record", help="record face (and arm) motion capture to a take file")
     p.add_argument("-o", "--output", required=True)
     p.add_argument("--camera", type=int, default=0)
     p.add_argument("--video", help="track a video file instead of the webcam")
@@ -126,6 +128,7 @@ def main(argv=None):
     p.add_argument("--calibrate", type=float, default=1.0, help="neutral-face seconds")
     p.add_argument("--duration", type=float, help="stop after N recorded seconds")
     p.add_argument("--smooth", type=float, default=0.06, help="smoothing window, seconds")
+    p.add_argument("--arms", action="store_true", help="also track the arms (MediaPipe Pose)")
     p.set_defaults(fn=_record)
 
     p = sub.add_parser("import", help="convert an Adobe Character Animator .puppet")

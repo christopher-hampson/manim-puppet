@@ -56,9 +56,11 @@ DEFAULT_SETTINGS = {
     "turner": {"parallax": 0.06, "view_threshold": 0.5},
     "limits": {"head_x": 0.12, "head_y": 0.06, "head_tilt": 25.0},
     "dragger": {"hold": False},
+    # arm tracking from the camera (MediaPipe Pose); off by default as it costs a little speed
+    "arms": {"enabled": False, "strength": 1.0, "smoothing": 0.4},
     "body": {"follow": 0.0, "follow_tilt": 0.0, "follow_turn": 0.0, "lag": 0.0, "shoulder_lift": 0.0},
     "arm": {"face": True, "eyebrows": True, "gaze": True, "blink": True, "mouth": True,
-            "lipsync": True, "dragger": True, "triggers": True},
+            "lipsync": True, "dragger": True, "triggers": True, "arms": True},
 }
 
 
@@ -282,6 +284,9 @@ class Studio:
         # live inputs
         self.face_raw: dict[str, float] = {}
         self.face_found = False
+        self.arms_raw: dict[str, float] = {}
+        self.arms_found = False
+        self._arm_solver = None
         self.face_time = 0.0
         self.calibrating_until = 0.0
         self._solver = None
@@ -369,6 +374,8 @@ class Studio:
         """Capture your neutral face (Character Animator's *Set Rest Pose*)."""
         if self._solver is not None:
             self._solver.reset_calibration()
+        if self._arm_solver is not None:
+            self._arm_solver.reset_calibration()
         self.calibrating_until = time.monotonic() + seconds
         self.log("Set rest pose: hold a neutral face")
 
@@ -376,9 +383,10 @@ class Studio:
         try:
             import cv2
 
-            from ..mocap import FaceSolver, FaceTracker
+            from ..mocap import ArmSolver, FaceSolver, FaceTracker, PoseTracker, draw_arms
             cam = CameraInput(self.camera_source)
             tracker = FaceTracker()
+            body = None
         except Exception as exc:  # missing extras, no device...
             self.camera_on = False
             self.camera_error = (f"{exc}. Install the camera extras: uv sync --extra studio"
@@ -386,10 +394,12 @@ class Studio:
             self.log(f"Camera: {self.camera_error}", "error")
             return
         self._solver = FaceSolver(mirror=self.settings["mirror"])
+        self._arm_solver = ArmSolver(mirror=self.settings["mirror"])
         self.set_rest_pose(1.0)
         self.log(f"Camera on ({'video ' + Path(str(self.camera_source)).name if cam.is_file else 'webcam'})")
         t0 = time.monotonic()
         smooth: dict[str, float] = {}
+        arm_smooth: dict[str, float] = {}
         try:
             while self.camera_on and not self._stop.is_set():
                 frame = cam.read()
@@ -415,12 +425,40 @@ class Studio:
                 else:
                     with self._lock:
                         self.face_found = False
+                pose_lms = None
+                if self.settings["arms"]["enabled"]:
+                    if body is None:
+                        try:
+                            body = PoseTracker()
+                            self.log("Arm tracking on")
+                        except Exception as exc:  # pragma: no cover - model download, extras
+                            self.settings["arms"]["enabled"] = False
+                            self.log(f"Arm tracking: {exc}", "error")
+                if body is not None and self.settings["arms"]["enabled"]:
+                    pose_lms = body.detect(frame, now - t0)
+                    self._arm_solver.mirror = self.settings["mirror"]
+                    vals = self._arm_solver.solve(
+                        ArmSolver.measure(pose_lms, frame.shape[1], frame.shape[0]) if pose_lms else [])
+                    a = 1.0 - 0.9 * float(self.settings["arms"]["smoothing"])
+                    for k, v in vals.items():
+                        if k.endswith(".on") or k not in arm_smooth:
+                            arm_smooth[k] = v
+                        else:
+                            arm_smooth[k] += a * (v - arm_smooth[k])
+                    with self._lock:
+                        self.arms_raw = dict(arm_smooth)
+                        self.arms_found = any(v >= 0.5 for k, v in arm_smooth.items() if k.endswith(".on"))
+                elif self.arms_found:
+                    with self._lock:
+                        self.arms_found = False
                 shown = cv2.flip(frame, 1) if self.settings["mirror"] else frame
                 if found:
                     lms = found[0]
                     if self.settings["mirror"]:
                         lms = [type("L", (), {"x": 1 - p.x, "y": p.y})() for p in lms]
                     _draw_points(shown, lms)
+                if pose_lms:
+                    draw_arms(shown, pose_lms, self.settings["mirror"])
                 scale = 480 / max(shown.shape[1], 1)
                 small = cv2.resize(shown, (480, int(shown.shape[0] * scale)))
                 ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
@@ -432,8 +470,11 @@ class Studio:
         finally:
             cam.close()
             tracker.close()
+            if body is not None:
+                body.close()
             with self._lock:
                 self.face_found = False
+                self.arms_found = False
                 self.camera_jpeg = None
             self.log("Camera off")
 
@@ -593,6 +634,7 @@ class Studio:
             arm = self.settings["arm"]
             with self._lock:
                 face = dict(self.face_raw) if self.face_found else {}
+                arms = dict(self.arms_raw) if self.settings["arms"]["enabled"] else {}
                 drags = {k: (v[0].copy(), v[1]) for k, v in self.drags.items()}
                 trig = dict(self.triggers)
             groups = [("face", FACE), ("eyebrows", BROWS), ("gaze", GAZE),
@@ -600,6 +642,8 @@ class Studio:
             for g, chans in groups:
                 if arm[g]:
                     row.update({k: face[k] for k in chans if k in face})
+            if arm["arms"] and arms:
+                row.update(arms)
             if arm["dragger"]:
                 row["drags"] = drags
             if arm["triggers"]:
@@ -620,7 +664,7 @@ class Studio:
             for k in names:  # hold the last value through tracking dropouts
                 col = []
                 for r in rows:
-                    v = r.get(k, last.get(k, getattr(Pose(), k)))
+                    v = r.get(k, last.get(k, getattr(Pose(), k, 0.0)))
                     last[k] = v
                     col.append(v)
                 chans[k] = col
@@ -806,7 +850,8 @@ class Studio:
                 "head_nod": f["head_nod"] * on, "head_scale": f["head_scale"] * on,
                 "brow_left": f["eyebrows"] * on, "brow_right": f["eyebrows"] * on,
                 "brow_angle_left": f["eyebrows"] * on, "brow_angle_right": f["eyebrows"] * on,
-                "gaze_x": g["strength"] * go, "gaze_y": g["strength"] * go}
+                "gaze_x": g["strength"] * go, "gaze_y": g["strength"] * go,
+                "arms": float(settings.get("arms", {}).get("strength", 1.0))}
 
     # ------------------------------------------------------------ render thread
     def _apply_settings(self, p: Puppet):
@@ -830,6 +875,7 @@ class Studio:
         s["face"]["head_scale"] = float(st.get("head_scale", 1.0))
         s["face"]["eyebrows"] = float(st.get("brow_left", 1.0))
         s["gaze"]["strength"] = float(st.get("gaze_x", 1.0))
+        s["arms"]["strength"] = float(st.get("arms", 1.0))
         for k in s["limits"]:
             if p.limits.get(k) is not None:
                 s["limits"][k] = float(p.limits[k])
@@ -931,6 +977,9 @@ class Studio:
                         self.drags[limb][0] = pt
             targets[limb] = p.to_scene(pt)
         p.limb_targets = targets
+        with self._lock:
+            arms = dict(self.arms_raw) if self.arms_found and s["arms"]["enabled"] else None
+        p.track_arms(arms)
         for n, key in p.swap_sets.items():
             i = trig.get(n)
             opts = [c for c in p.nodes[key].children if c not in p._handle_keys]
@@ -974,7 +1023,8 @@ class Studio:
             "recording_time": rec_t,
             "playing": play,
             "camera": {"on": self.camera_on, "error": self.camera_error,
-                       "face": self.face_found, "calibrating": now < self.calibrating_until,
+                       "face": self.face_found, "arms": self.arms_found,
+                       "calibrating": now < self.calibrating_until,
                        "values": face},
             "mic": {"on": self.mic_on, "error": self.mic_error, "name": self.mic_name,
                     "db": round(self.mic_db, 1), "viseme": self.live_viseme},

@@ -12,6 +12,7 @@
   <div class="puppet-name" id="puppetName">…</div>
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Live</span></div>
   <div class="spacer"></div>
+  <button id="rigBtn" class="toggle" title="Rigging editor: handles, limbs and dangles">Rig</button>
   <button id="undoBtn" class="ghost" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
   <button id="redoBtn" class="ghost" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
   <button id="saveSettings" title="Write the Properties below into the puppet's .toml file">Save settings to puppet</button>
@@ -43,6 +44,22 @@
   </section>
 
   <aside class="side">
+    <section class="panel rig-panel" id="rigPanel" hidden>
+      <div class="panel-title">Rig <span class="hint">saved in puppet.toml · Ctrl+Z undoes</span></div>
+      <div class="rig-help" id="rigHelp">Drag a handle to move it. Click a layer below to outline it.</div>
+      <div class="row">
+        <button id="rigAddHandle" title="Pick a layer below, then click in the scene where the handle goes">＋ Handle</button>
+        <button id="rigNewLimb" title="Click handles in order, root first, the end last">＋ Limb</button>
+        <button id="rigCancel" class="ghost" hidden>Cancel</button>
+        <button id="rigResetHandle" class="ghost" hidden title="Put the selected handle back where the artwork has it (or remove it, if it was added here)">Reset handle</button>
+      </div>
+      <div class="rig-chain" id="rigChain" hidden></div>
+      <div class="rig-sub">Limbs</div>
+      <div class="rig-limbs" id="rigLimbs"></div>
+      <div class="rig-dangle" id="rigDangle" hidden></div>
+      <div class="rig-sub">Layers</div>
+      <div class="rig-layers" id="rigLayers"></div>
+    </section>
     <section class="panel">
       <div class="panel-title">Camera &amp; Microphone</div>
       <div class="camera">
@@ -67,12 +84,12 @@
       <div class="small muted" id="micName"></div>
     </section>
 
-    <section class="panel">
+    <section class="panel live-only">
       <div class="panel-title">Triggers <span class="hint">keys or click; again to go back</span></div>
       <div id="triggers" class="triggers"></div>
     </section>
 
-    <section class="panel props">
+    <section class="panel props live-only">
       <div class="panel-title">Properties</div>
       <div id="props"></div>
     </section>
@@ -129,6 +146,7 @@
     <tr><td><kbd>Space</kbd> / <kbd>Esc</kbd></td><td>Stop recording or playback; Space plays the selected take</td></tr>
     <tr><td><kbd>P</kbd></td><td>Set rest pose</td></tr>
     <tr><td>✎ on a take</td><td>Edit it: click the timeline to scrub, drag to select, then trim, cut or hand-tune the ticked channels</td></tr>
+    <tr><td>Rig</td><td>Rigging editor: drag handles, add handles to layers, build limbs by clicking handles in order, make limbs dangle</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo / redo: deleted and recorded takes, renames, settings, Save settings to puppet</td></tr>
     <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>Q</kbd>…</td><td>Triggers (see the Triggers panel)</td></tr>
     <tr><td>Drag a hand</td><td>Dragger: moves the arm with IK. Double-click a held hand to let go.</td></tr>

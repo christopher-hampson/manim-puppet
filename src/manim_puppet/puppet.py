@@ -17,7 +17,7 @@ from .naming import (BREATHE_NAMES, DEFAULT_LIMITS, LIMB_TEMPLATES, PARALLAX, RO
 from . import bundle as _bundle
 from .dangle import DangleChain, DangleSettings
 from .deform import LayerMesh
-from .svg_tree import LayeredSVG
+from .svg_tree import LayeredSVG, Node
 from .tracks import MotionTrack, Pose, VisemeTrack
 
 I3 = np.eye(3)
@@ -136,6 +136,10 @@ class Puppet(VGroup):
         for k in self._default_hidden:
             self._rest_hidden.update(self.tree.descendants(k))
 
+        lo, hi = self.tree.get_corner([-1, -1, 0]), self.tree.get_corner([1, 1, 0])
+        #: the artwork's rest bounding box: [rig.handles] positions are fractions of it
+        self.art_box = (np.array(lo, float), np.array(hi, float))
+        self._add_rig_handles()
         self._index_names()
         self._find_roles()
         self._find_handles(show_handles)
@@ -183,6 +187,45 @@ class Puppet(VGroup):
         self.render()
 
     # ------------------------------------------------------------------ setup
+    def art_fraction_to_rest(self, xy) -> np.ndarray:
+        """``[x, y]`` as fractions of the artwork (from its top-left) -> rest point."""
+        lo, hi = self.art_box
+        return np.array([lo[0] + float(xy[0]) * (hi[0] - lo[0]), hi[1] - float(xy[1]) * (hi[1] - lo[1]), 0.0])
+
+    def rest_to_art_fraction(self, p) -> list[float]:
+        lo, hi = self.art_box
+        return [float((p[0] - lo[0]) / (hi[0] - lo[0])), float((hi[1] - p[1]) / (hi[1] - lo[1]))]
+
+    def _add_rig_handles(self):
+        """``[rig.handles]``: move handles, or add handles the artwork doesn't have.
+
+        ``"Left Elbow" = [x, y]`` moves a handle; ``"Tail 2" = {at = [x, y],
+        layer = "Tail"}`` adds one to a layer. Positions are fractions of the
+        artwork's width and height from its top-left corner (the rigging editor
+        writes these)."""
+        self._handle_at: dict[str, np.ndarray] = {}
+        self._rig_moves: dict[str, np.ndarray] = {}
+        added = []
+        for name, spec in self.config.get("rig", {}).get("handles", {}).items():
+            if isinstance(spec, dict):
+                if "layer" not in spec:
+                    if "at" not in spec:
+                        raise ValueError(f"[rig.handles] {name!r}: give at = [x, y]")
+                    self._rig_moves[norm(name)] = self.art_fraction_to_rest(spec["at"])
+                    continue
+                parent = next((k for k in self.tree.descendants(self.tree.root_key)
+                               if self.nodes[k].norm == norm(spec["layer"])), None)
+                if parent is None:
+                    raise ValueError(f"[rig.handles] {name!r}: no layer {spec['layer']!r}")
+                key = f"__rig:{norm(name)}"
+                self.nodes[key] = Node(key, name, "rig", parent)
+                self.nodes[parent].children.append(key)
+                self._handle_at[key] = self.art_fraction_to_rest(spec["at"])
+                added.append(norm(name))
+            else:
+                self._rig_moves[norm(name)] = self.art_fraction_to_rest(spec)
+        self._rig_added = set(added)
+
     def _index_names(self):
         self._by_norm: dict[str, list[str]] = {}
         for key in self.tree.descendants(self.tree.root_key):  # document order
@@ -244,7 +287,7 @@ class Puppet(VGroup):
         return best
 
     def _find_handles(self, show):
-        extra = {norm(n) for n in self.config.get("handles", [])}
+        extra = {norm(n) for n in self.config.get("handles", [])} | self._rig_added
         self.handles: dict[str, str] = {}
         self._handle_keys = set()
         for key, node in self.nodes.items():
@@ -252,17 +295,24 @@ class Puppet(VGroup):
             if (n in extra or is_handle_name(n) or (node.name or "").startswith("*")) and node.tag != "g":
                 self._handle_keys.add(key)
                 self.handles.setdefault(n, key)
+                if n in self._rig_moves:      # moved in the rigging editor
+                    self._handle_at[key] = self._rig_moves[n]
                 if not show:
                     for mob in node.mobjects:
                         mob._pp_fill[:, 3] = 0
                         mob._pp_stroke[:, 3] = 0
                         mob.set_fill(opacity=0).set_stroke(opacity=0)
+        missing = sorted(set(self._rig_moves) - set(self.handles))
+        if missing:
+            raise ValueError(f"[rig.handles]: no handle called {', '.join(missing)}")
 
     def handle_position(self, name_or_key) -> np.ndarray | None:
         """Rest position (in rest coordinates) of a handle."""
         key = name_or_key if name_or_key in self.nodes else self.handles.get(norm(name_or_key))
         if key is None:
             return None
+        if key in self._handle_at:
+            return self._handle_at[key].copy()
         mobs = self.tree.mobjects_of(key)
         if not mobs:
             return None

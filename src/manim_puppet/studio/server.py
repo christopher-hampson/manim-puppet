@@ -8,6 +8,7 @@ Only listens on 127.0.0.1. Routes:
 * ``/stream/body``            MJPEG of the optional body (arms) camera
 * ``/api/state``              JSON status
 * ``/api/takes``              JSON list of takes
+* ``/api/rig``                handles, limbs and layers for the rigging editor
 * ``/api/takes/<id>/code``    a Manim scene that replays the take
 * ``/api/takes/<id>/data``    channels, lip sync and waveform for the take editor
 * ``/takes/<file>``           take files (audio for playback, JSON)
@@ -96,6 +97,8 @@ def _handler(studio: Studio):
                 return self._json(studio.status())
             if path == "/api/takes":
                 return self._json(studio.takes())
+            if path == "/api/rig":
+                return self._json({**studio.rig, "version": studio.rig_version})
             m = re.match(r"^/api/takes/([a-z0-9_-]+)/data$", path)
             if m:
                 try:
@@ -182,6 +185,24 @@ def run_command(studio: Studio, msg: dict):
         studio.set_layer_base(msg.get("take") or None)
     elif cmd == "body_camera":
         studio.set_body_camera(bool(msg["on"]))
+    elif cmd == "rig_mode":
+        studio.set_rig_mode(bool(msg["on"]))
+    elif cmd == "rig_move_handle":
+        studio.rig_move_handle(msg["name"], float(msg["x"]), float(msg["y"]))
+    elif cmd == "rig_add_handle":
+        studio.rig_add_handle(msg["name"], msg["layer"], float(msg["x"]), float(msg["y"]))
+    elif cmd == "rig_reset_handle":
+        studio.rig_reset_handle(msg["name"])
+    elif cmd == "rig_set_limb":
+        studio.rig_set_limb(msg["name"], list(msg["joints"]), list(msg.get("segments") or []),
+                            float(msg.get("bend", 1.0)))
+    elif cmd == "rig_remove_limb":
+        studio.rig_remove_limb(msg["name"])
+    elif cmd == "rig_set_dangle":
+        settings = msg.get("settings")
+        if settings is not None and not isinstance(settings, dict):
+            raise ValueError("settings must be an object")
+        studio.rig_set_dangle(msg["limb"], settings)
     elif cmd == "save_settings":
         return {"path": str(studio.save_settings_to_puppet())}
     else:

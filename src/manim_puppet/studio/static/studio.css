@@ -124,3 +124,22 @@ main.editing { grid-template-rows: 1fr 330px; }
 .ed-channels .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .ed-canvas-wrap { position: relative; min-height: 0; border: 1px solid var(--line); border-radius: 4px; background: #1a1c1f; }
 #edCanvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+
+/* rigging editor */
+body.rigging .live-only { display: none; }
+.rig-panel[hidden] { display: none; }
+.rig-help { color: var(--warn); font-size: 12px; min-height: 16px; }
+.rig-sub { margin-top: 8px; font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: .05em; }
+.rig-limbs, .rig-layers { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 3px; max-height: 190px; overflow-y: auto; }
+.rig-layers { max-height: 260px; }
+.rig-limbs .lr, .rig-layers .ly { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 3px; cursor: pointer; }
+.rig-limbs .lr.sel, .rig-layers .ly.sel { background: #1f3b5a; }
+.rig-limbs .tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.rig-limbs .tag.dangle { color: var(--warn); border-color: var(--warn); }
+.rig-limbs .lr .x { margin-left: auto; padding: 0 6px; font-size: 11px; }
+.rig-layers .ly .g { color: var(--muted); }
+.rig-chain { font-size: 12px; background: var(--panel2); border-radius: 4px; padding: 6px; margin-top: 6px; }
+.rig-chain[hidden], .rig-dangle[hidden] { display: none; }
+.rig-dangle { border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; margin-top: 6px; }
+.rig-dangle .prop { padding-left: 0; }
+button.toggle.on#rigBtn { background: #3d2f12; border-color: var(--warn); }

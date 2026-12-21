@@ -99,7 +99,7 @@ Each SVG group is a layer. Groups are named by `inkscape:label`, by Illustrator'
 
 **Hidden layers.** A layer marked `data-hidden="1"`, `display="none"` or `visibility="hidden"` starts hidden. Visemes, views, blinks and swaps show it when needed.
 
-**Handles** are small shapes that mark joints. They are hidden when rendered. The recognised names are `Left/Right Shoulder, Elbow, Wrist, Hip, Knee, Ankle`, anything ending in `Origin` or `Pivot`, and anything listed under `handles` in `puppet.toml`. If a joint has no handle, the segment's pivot is used.
+**Handles** are small shapes that mark joints. They are hidden when rendered. The recognised names are `Left/Right Shoulder, Elbow, Wrist, Hip, Knee, Ankle`, anything ending in `Origin` or `Pivot`, and anything listed under `handles` in `puppet.toml`. If a joint has no handle, the segment's pivot is used. The studio's [rigging editor](#recording-studio) can move handles and add new ones.
 
 Run `manim-puppet inspect Name.pupp` to see what was recognised. The bundle's `puppet.toml` can rename layers, map visemes and add IK chains such as tails or tentacles. See [`ollie.pupp/puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp/puppet.toml), which rigs eight tentacles.
 
@@ -184,6 +184,8 @@ The studio is a local web page with a live puppet preview. It runs only on your 
 | Record button, countdown | **R** records after a 0, 3 or 5 second countdown; **Space** or **Esc** stops |
 | Takes in the Timeline | Takes list: play with sound (**Space** plays the selected take), rename, delete, and **{ }** to get the Manim code for a take |
 | Recording one behaviour at a time | **Over**: record a new layer over an existing take (see [Layered takes](#layered-takes)) |
+| Timeline editing of a take | **✎**: trim, cut, scale, smooth, flatten or redraw channels (see *Editing takes*, below) |
+| Rig workspace | **Rig**: move and add handles, build limbs, make them dangle (see *Rigging*, below) |
 | Edit › Undo / Redo | **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z** or **Ctrl+Y**) |
 
 Each take goes into the bundle's `takes/` folder (the studio needs the folder form of a bundle, since it saves into it):
@@ -218,7 +220,30 @@ self.wait(4)
 
 The same edits work from Python, through `manim_puppet.studio.editing`.
 
-**Undo and redo.** Recording, editing, deleting and renaming takes, every setting and **Save settings to puppet** can be undone, and redone, for as long as the studio runs. A slider drag counts as one step. Nothing is deleted straight away: a deleted take moves into the session's undo folder (`~/.cache/manim-puppet/studio/<session>/`), and undo moves it back. These folders are kept for a week, then cleared when a studio starts.
+**Rigging.** Click **Rig** to set up the puppet without editing files. The puppet holds its rest pose, with its handles drawn as dots and its limbs as lines.
+
+* **Drag a handle** to move a joint, such as an elbow that sits in the wrong place.
+* **＋ Handle** adds a handle the artwork doesn't have. Pick its layer in the layer list, then click where it goes.
+* **＋ Limb** builds a new chain, such as a tail, ears or a scarf. Click its handles in order, from the root to the tip. Then either click the layers that make up its segments, or pick none so that the layer bends as one mesh.
+* Click a limb and tick **dangles** to give it physics, with sliders for gravity, stiffness, damping, wind and the rest of the [Dangle](#dangle) settings.
+
+Every change is written to the bundle's `puppet.toml`, and the puppet reloads straight away. A change that would break the rig is refused, and **Undo** reverses any change. Handle positions are stored in `[rig.handles]` as fractions of the artwork's size, so they survive a different scene height:
+
+```toml
+[rig.handles]
+"Left Elbow" = [0.82, 0.55]                       # moved
+"Lapel Tip" = { at = [0.5, 0.62], layer = "Lapel" } # added
+
+[limbs.lapel]
+segments = ["Lapel"]
+joints = ["Neck Origin"]
+effector = "Lapel Tip"
+
+[dangle.lapel]
+gravity = 6
+```
+
+**Undo and redo.** Recording, editing, rigging, deleting and renaming takes, every setting and **Save settings to puppet** can be undone, and redone, for as long as the studio runs. A slider drag counts as one step. Nothing is deleted straight away: a deleted take moves into the session's undo folder (`~/.cache/manim-puppet/studio/<session>/`), and undo moves it back. These folders are kept for a week, then cleared when a studio starts.
 
 Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 

@@ -88,14 +88,31 @@ def write_wav(path, samples: np.ndarray, sr: int = SR):
         w.writeframes(pcm.tobytes())
 
 
+def _toml_key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
+
+
+def _table_pattern(name: str):
+    # the table's own lines, up to a blank line or the next table (keeps the
+    # comments written above the following table)
+    return re.compile(rf"^\[{re.escape(name)}\][^\n]*\n(?:(?!\[)[^\n]*\S[^\n]*\n?)*", re.M)
+
+
+def remove_toml_table(path: Path, name: str) -> None:
+    """Remove a ``[table]`` block from a TOML file (no error if it isn't there)."""
+    text = path.read_text() if path.exists() else ""
+    text = _table_pattern(name).sub("", text, count=1)
+    path.write_text(re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n")
+
+
 def update_toml_tables(path: Path, tables: dict[str, dict]) -> None:
     """Replace (or add) whole ``[table]`` blocks in a TOML file, keeping the rest."""
     text = path.read_text() if path.exists() else ""
     for name, values in tables.items():
-        block = f"[{name}]\n" + "".join(f"{k} = {_toml_value(v)}\n" for k, v in values.items())
+        block = f"[{name}]\n" + "".join(f"{_toml_key(k)} = {_toml_value(v)}\n" for k, v in values.items())
         # the table's own lines, up to a blank line or the next table (keeps the
         # comments written above the following table)
-        pat = re.compile(rf"^\[{re.escape(name)}\][^\n]*\n(?:(?!\[)[^\n]*\S[^\n]*\n?)*", re.M)
+        pat = _table_pattern(name)
         if pat.search(text):
             text = pat.sub(lambda _m: block, text, count=1)
         else:
@@ -106,8 +123,12 @@ def update_toml_tables(path: Path, tables: dict[str, dict]) -> None:
 def _toml_value(v):
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return f"{v:g}" if isinstance(v, float) else str(v)
+    if isinstance(v, (int, float, np.floating, np.integer)):
+        return f"{float(v):.6g}" if isinstance(v, (float, np.floating)) else str(int(v))
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(x)}" for k, x in v.items()) + " }"
     return json.dumps(str(v))
 
 
@@ -341,6 +362,11 @@ class Studio:
         self.layer_base: str | None = None
         self._layering: dict | None = None    # while recording over a take
         self.takes_version = 0                 # bumps when the takes list changes
+        #: rigging editor: the puppet holds its rest pose and the rig is drawn over it
+        self.rig_mode = False
+        self.rig: dict = {}                    # handles, limbs, layers (image coordinates)
+        self.rig_version = 0
+        self._new_puppet = None                # a reloaded puppet for the render thread
 
         # puppet + renderer (built on the render thread's first loop)
         self.puppet_jpeg: bytes | None = None
@@ -1238,24 +1264,12 @@ class Studio:
         try:
             from manim import ManimColor
 
-            p = Puppet(self.puppet_path)
-            self._config = p.config
-            p.scale_to_fit_height(7.2).move_to([0, 0, 0])
+            p = self._build_puppet()
             self._frame_units = 8.0
             cam = _fast_camera_class()(pixel_width=self.size, pixel_height=self.size, frame_width=8.0,
                          frame_height=8.0, background_color=ManimColor("#3a3d42"))
             self._load_settings_from(p)
-            self._apply_settings(p)
-            p.clear_updaters()
-            self.puppet_info = {
-                "name": self.puppet_path.name.split(".")[0],
-                "limbs": list(p.limbs),
-                "swap_sets": {n: p.swap_options(n) for n in
-                              sorted(p.swap_sets, key=lambda n: p.nodes[p.swap_sets[n]].name)},
-                "swap_names": {n: p.nodes[k].name for n, k in p.swap_sets.items()},
-                "visemes": list(p.visemes), "views": [p.nodes[k].name for _, k in p.views.values()],
-                "breathing": bool(p._breath),
-            }
+            self._adopt_puppet(p)
         except Exception as exc:
             self.puppet_error = f"could not load the puppet: {exc}"
             self._ready.set()
@@ -1265,6 +1279,9 @@ class Studio:
         frame_t = 1.0 / PREVIEW_FPS
         while not self._stop.is_set():
             t0 = time.monotonic()
+            if self._new_puppet is not None:      # the rig changed: swap in the reloaded puppet
+                p, self._new_puppet = self._new_puppet, None
+                self._adopt_puppet(p)
             while True:
                 try:
                     self._cmds.get_nowait()(p)
@@ -1287,7 +1304,229 @@ class Studio:
             self.render_ms = (time.monotonic() - t0) * 1000
             time.sleep(max(0.0, frame_t - (time.monotonic() - t0)))
 
+    def _build_puppet(self) -> Puppet:
+        p = Puppet(self.puppet_path)
+        p.scale_to_fit_height(7.2).move_to([0, 0, 0])
+        p.clear_updaters()
+        return p
+
+    def _adopt_puppet(self, p: Puppet):
+        """Start using ``p`` (on the render thread)."""
+        self._config = p.config
+        self._apply_settings(p)
+        self.puppet_info = {
+            "name": self.puppet_path.name.split(".")[0],
+            "limbs": list(p.limbs),
+            "swap_sets": {n: p.swap_options(n) for n in
+                          sorted(p.swap_sets, key=lambda n: p.nodes[p.swap_sets[n]].name)},
+            "swap_names": {n: p.nodes[k].name for n, k in p.swap_sets.items()},
+            "visemes": list(p.visemes), "views": [p.nodes[k].name for _, k in p.views.values()],
+            "breathing": bool(p._breath),
+        }
+        self.drags = {}
+        self.rig = self._rig_info(p)
+        self.rig_version += 1
+
+    # ------------------------------------------------------------ rigging editor
+    def _to_img(self, p: Puppet, rest) -> list[float]:
+        q = p.to_scene(np.array([rest[0], rest[1], 0.0]))
+        return [round(float(q[0]) / self._frame_units + 0.5, 5), round(0.5 - float(q[1]) / self._frame_units, 5)]
+
+    def _img_to_fraction(self, x: float, y: float) -> list[float]:
+        """Preview image position (0..1, y down) -> [rig.handles] position."""
+        P, lo, hi = self._rig_frame
+        scene = np.array([(x - 0.5) * self._frame_units, (0.5 - y) * self._frame_units, 1.0])
+        rest = np.linalg.inv(P) @ scene
+        return [round(float((rest[0] - lo[0]) / (hi[0] - lo[0])), 5),
+                round(float((hi[1] - rest[1]) / (hi[1] - lo[1])), 5)]
+
+    def _rig_info(self, p: Puppet) -> dict:
+        """What the rigging editor draws, in preview-image coordinates."""
+        self._rig_frame = (p.placement(), p.art_box[0], p.art_box[1])
+        rig_cfg = self._config.get("rig", {}).get("handles", {})
+        handles = {}
+        for key in sorted(p._handle_keys, key=lambda k: p.nodes[k].name or k):
+            node = p.nodes[key]
+            pos = p.handle_position(key)
+            if pos is None:
+                continue
+            handles[node.name or key] = {
+                "at": self._to_img(p, pos), "layer": p.nodes[node.parent].name if node.parent else None,
+                "added": key.startswith("__rig:"), "moved": node.name in rig_cfg and not key.startswith("__rig:")}
+        custom = set(self._config.get("limbs", {}))
+        dangle_cfg = self._config.get("dangle", {})
+        limbs = {}
+        standard = self._standard_limbs(p)
+        for name, lb in p.limbs.items():
+            inline = any(k in dangle_cfg.get(name, {}) for k in ("segments", "joints"))
+            limbs[name] = {
+                "joints": [self._to_img(p, j) for j in lb.rest_joints],
+                "custom": name in custom,          # set up in [limbs]: the editor can remove it
+                "inline": inline,                  # a chain set up in its [dangle] table
+                "standard": name in standard and name not in custom,
+                "mesh": p.nodes[lb.mesh].name if lb.mesh else None,
+                "segments": [p.nodes[k].name for k in lb.segments],
+                "dangle": p.dangles[name].settings.to_dict() if name in p.dangles else None,
+                "spec": self._config.get("limbs", {}).get(name) or (
+                    {k: v for k, v in dangle_cfg.get(name, {}).items()
+                     if k in ("segments", "joints", "effector", "attach")} or None),
+            }
+        layers = []
+
+        def walk(key, depth):
+            node = p.nodes[key]
+            if key in p._handle_keys or (not node.name and node.tag not in ("g", "svg")):
+                return   # handles are drawn as dots; unnamed shapes aren't layers anyone picks
+            if key != p.tree.root_key and node.name:
+                b = p._rest_bounds(key)
+                box = None
+                if b is not None:
+                    a, c = self._to_img(p, b[0]), self._to_img(p, b[1])
+                    box = [min(a[0], c[0]), min(a[1], c[1]), max(a[0], c[0]), max(a[1], c[1])]
+                layers.append({"name": node.name or key, "depth": depth, "box": box,
+                               "group": node.tag == "g"})
+            for c in node.children:
+                walk(c, depth + (0 if key == p.tree.root_key else 1))
+        walk(p.tree.root_key, 0)
+        from ..dangle import DangleSettings
+        return {"handles": handles, "limbs": limbs, "layers": layers,
+                "dangle_defaults": DangleSettings().to_dict()}
+
+    @staticmethod
+    def _standard_limbs(p: Puppet) -> set[str]:
+        from ..naming import LIMB_TEMPLATES
+        return {t.format(side=s) for t in LIMB_TEMPLATES for s in ("left", "right")}
+
+    def set_rig_mode(self, on: bool):
+        if on and self.state in ("countdown", "recording"):
+            raise ValueError("stop recording first")
+        if on and self.state == "playing":
+            self.stop()
+        self.rig_mode = bool(on)
+
+    def _rig_change(self, label: str, change, key: str | None = None):
+        """Change puppet.toml with ``change(path)``, check the puppet still loads,
+        then reload it live. Undoable; a change that breaks the puppet is refused."""
+        if self.settings_path.suffix.lower() != ".toml":
+            raise ValueError("the rig is saved in puppet.toml: make the puppet a .pupp bundle first")
+        path = self.settings_path
+        before = self.history.snapshot(path)
+        change(path)
+        try:
+            p = self._build_puppet()
+        except Exception as exc:
+            restore_bytes(path, before)
+            raise ValueError(f"that would break the rig ({exc}); nothing was changed") from None
+        after = self.history.snapshot(path)
+
+        def put(data):
+            restore_bytes(path, data)
+            self._new_puppet = self._build_puppet()
+        self._new_puppet = p
+        self.history.push(label, lambda: put(before), lambda: put(after), key=key)
+        self.log(f"Rig: {label}")
+
+    def _rig_table(self, name: str) -> dict:
+        import tomllib
+        cfg = tomllib.loads(self.settings_path.read_text()) if self.settings_path.exists() else {}
+        node = cfg
+        for part in name.split("."):
+            node = node.get(part, {})
+        return dict(node)
+
+    def rig_move_handle(self, name: str, x: float, y: float):
+        """Move a handle to a point on the preview (0..1 across, y down)."""
+        if name not in self.rig.get("handles", {}):
+            raise KeyError(f"no handle {name!r}")
+        at = self._img_to_fraction(x, y)
+
+        def change(path):
+            table = self._rig_table("rig.handles")
+            spec = table.get(name)
+            table[name] = {**spec, "at": at} if isinstance(spec, dict) else at
+            update_toml_tables(path, {"rig.handles": table})
+        self._rig_change(f"move {name}", change)
+
+    def rig_add_handle(self, name: str, layer: str, x: float, y: float):
+        name = name.strip()
+        if not name:
+            raise ValueError("give the handle a name")
+        if name in self.rig.get("handles", {}):
+            raise ValueError(f"there is already a handle called {name!r}")
+        at = self._img_to_fraction(x, y)
+
+        def change(path):
+            table = self._rig_table("rig.handles")
+            table[name] = {"at": at, "layer": layer}
+            update_toml_tables(path, {"rig.handles": table})
+        self._rig_change(f"add handle {name}", change)
+
+    def rig_reset_handle(self, name: str):
+        """Undo a move, or remove a handle the rigging editor added."""
+        def change(path):
+            table = self._rig_table("rig.handles")
+            if name not in table:
+                raise ValueError(f"{name!r} was not moved or added in the rigging editor")
+            del table[name]
+            if table:
+                update_toml_tables(path, {"rig.handles": table})
+            else:
+                remove_toml_table(path, "rig.handles")
+        self._rig_change(f"reset {name}", change)
+
+    def rig_set_limb(self, name: str, joints: list[str], segments: list[str] | None = None,
+                     bend: float = 1.0):
+        """Create or replace a limb: ``joints`` are handle names root first, the
+        last is the end (hand, tip). No segments: it bends the layer as a mesh."""
+        name = _safe_stem(name).replace("-", "_")
+        if len(joints) < 2:
+            raise ValueError("a limb needs at least two handles: pick them root first")
+        segments = list(segments or [])
+        if segments and len(segments) != len(joints) - 1:
+            raise ValueError(f"{len(joints)} handles need {len(joints) - 1} segment layers (or none)")
+        spec = {"segments": segments, "joints": list(joints[:-1]), "effector": joints[-1]}
+        if bend != 1.0:
+            spec["bend"] = float(bend)
+
+        def change(path):
+            update_toml_tables(path, {f"limbs.{name}": spec})
+        self._rig_change(f"limb {name}", change)
+
+    def rig_remove_limb(self, name: str):
+        def change(path):
+            if name not in self._rig_table("limbs"):
+                raise ValueError(f"{name!r} is not a limb set up in puppet.toml")
+            remove_toml_table(path, f"limbs.{name}")
+            remove_toml_table(path, f"dangle.{name}")
+        self._rig_change(f"remove limb {name}", change)
+
+    def rig_set_dangle(self, limb: str, settings: dict | None):
+        """Make a limb dangle with these settings, or stop it dangling (``None``)."""
+        from ..dangle import DangleSettings
+        if limb not in self.rig.get("limbs", {}):
+            raise KeyError(f"no limb {limb!r}")
+        if settings is not None:
+            bad = set(settings) - set(DangleSettings.keys())
+            if bad:
+                raise ValueError(f"unknown dangle settings {sorted(bad)}")
+
+        def change(path):
+            if settings is None:
+                remove_toml_table(path, f"dangle.{limb}")
+            else:
+                keep = {k: v for k, v in self._rig_table(f"dangle.{limb}").items()
+                        if k in ("segments", "joints", "effector", "attach")}
+                update_toml_tables(path, {f"dangle.{limb}": {**keep, **settings}})
+        self._rig_change(f"dangle {limb}" if settings is not None else f"stop {limb} dangling", change,
+                         key=f"dangle:{limb}" if settings is not None else None)
+
     def _pose_live(self, p: Puppet, now: float):
+        if self.rig_mode:   # rigging: hold the rest pose (dangles still hang)
+            p.pose = Pose()
+            p.limb_targets = {}
+            p.track_arms(None)
+            p.swaps.clear()
+            return
         if self.state == "playing":
             return
         s = self.settings
@@ -1388,6 +1627,8 @@ class Studio:
             "layering": ({"base": self._layering["base"], "audio": bool(self._layering["audio"])}
                          if self._layering else None),
             "takes_version": self.takes_version,
+            "rig_mode": self.rig_mode,
+            "rig_version": self.rig_version,
             "camera": {"on": self.camera_on, "error": self.camera_error,
                        "face": self.face_found, "arms": self.arms_found,
                        "calibrating": now < self.calibrating_until,

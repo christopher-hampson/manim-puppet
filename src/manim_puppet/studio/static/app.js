@@ -520,6 +520,201 @@ async function edTogglePlay() {
 }
 window.addEventListener("resize", drawEditor);
 
+// ---------------------------------------------------------------- rigging editor
+const RIG = {data: null, version: null, layer: null, handle: null, limb: null,
+             mode: null /* null | "add" | "chain" */, chain: [], segments: [], drag: null};
+const DANGLE_PROPS = [
+  ["Gravity", "gravity", 0, 15, 0.1], ["Stiffness", "stiffness", 2, 150, 1], ["Damping", "damping", 0, 10, 0.1],
+  ["Wind", "wind", -5, 5, 0.1], ["Gusts", "gusts", 0, 1, 0.05], ["Root stiffness", "root_stiffness", 1, 6, 0.1],
+  ["Max bend (°)", "max_bend", 10, 150, 1],
+];
+
+async function loadRig() {
+  const r = await fetch("/api/rig");
+  RIG.data = await r.json();
+  RIG.version = RIG.data.version;
+  if (RIG.limb && !(RIG.limb in RIG.data.limbs)) RIG.limb = null;
+  if (RIG.handle && !(RIG.handle in RIG.data.handles)) RIG.handle = null;
+  buildRigPanel();
+  drawOverlay();
+}
+
+function rigHelp(text) { $("rigHelp").textContent = text; }
+
+function setRigMode(mode) {
+  RIG.mode = mode; RIG.chain = []; RIG.segments = [];
+  $("rigCancel").hidden = !mode;
+  $("rigChain").hidden = mode !== "chain";
+  rigHelp(mode === "add" ? `Click in the scene where the new handle goes (in layer “${RIG.layer}”).`
+    : mode === "chain" ? "Click handles in order, root first and the end (hand, tip) last. Click layers below to use them as rigid segments, or leave none to bend the layer as a mesh."
+    : "Drag a handle to move it. Click a layer below to outline it.");
+  renderChain();
+  drawOverlay();
+}
+
+function renderChain() {
+  const box = $("rigChain");
+  if (RIG.mode !== "chain") return;
+  box.innerHTML = `<div><b>Handles:</b> ${RIG.chain.map(escapeHtml).join(" → ") || "<i>none yet</i>"}</div>
+    <div><b>Segments:</b> ${RIG.segments.map(escapeHtml).join(", ") || "<i>none (bend as a mesh)</i>"}</div>
+    <div class="row"><input type="text" id="limbName" placeholder="limb name, e.g. tail" style="width:140px">
+    <button id="limbCreate">Create limb</button></div>`;
+  $("limbCreate").onclick = async () => {
+    const name = $("limbName").value.trim();
+    if (!name) { toast("Name the limb", true); return; }
+    const r = await cmd("rig_set_limb", {name, joints: RIG.chain, segments: RIG.segments});
+    if (r.ok) { RIG.limb = name.toLowerCase().replace(/[^a-z0-9_]+/g, "_"); setRigMode(null); }
+  };
+}
+
+function buildRigPanel() {
+  const d = RIG.data;
+  if (!d) return;
+  const limbs = $("rigLimbs");
+  limbs.innerHTML = "";
+  for (const [name, lb] of Object.entries(d.limbs)) {
+    const row = document.createElement("div");
+    row.className = "lr" + (name === RIG.limb ? " sel" : "");
+    const tags = [lb.standard ? "standard" : lb.custom ? "puppet.toml" : "", lb.mesh ? "mesh" : `${lb.segments.length} seg`]
+      .filter(Boolean).map((t) => `<span class="tag">${t}</span>`).join("");
+    row.innerHTML = `<span>${escapeHtml(name)}</span>${tags}${lb.dangle ? '<span class="tag dangle">dangle</span>' : ""}` +
+      (lb.custom ? '<button class="x ghost" title="Remove this limb">✕</button>' : "");
+    row.onclick = () => { RIG.limb = name === RIG.limb ? null : name; buildRigPanel(); drawOverlay(); };
+    const x = row.querySelector(".x");
+    if (x) x.onclick = (e) => { e.stopPropagation(); cmd("rig_remove_limb", {name}); };
+    limbs.appendChild(row);
+  }
+  // dangle settings of the selected limb
+  const dg = $("rigDangle");
+  dg.hidden = !RIG.limb;
+  if (RIG.limb) {
+    const cur = d.limbs[RIG.limb].dangle;
+    dg.innerHTML = `<label class="small check"><input type="checkbox" id="dgOn" ${cur ? "checked" : ""}> <b>${escapeHtml(RIG.limb)}</b> dangles (physics)</label>`;
+    if (cur) {
+      for (const [label, key, min, max, step] of DANGLE_PROPS) {
+        const row = document.createElement("div");
+        row.className = "prop";
+        row.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${cur[key]}"><span class="val">${(+cur[key]).toFixed(step < 1 ? 2 : 0)}</span>`;
+        const inp = row.querySelector("input");
+        inp.oninput = () => (row.querySelector(".val").textContent = (+inp.value).toFixed(step < 1 ? 2 : 0));
+        inp.onchange = () => {
+          const settings = {...d.limbs[RIG.limb].dangle, [key]: +inp.value};
+          delete settings.enabled;
+          cmd("rig_set_dangle", {limb: RIG.limb, settings});
+        };
+        dg.appendChild(row);
+      }
+    }
+    $("dgOn").onchange = (e) => cmd("rig_set_dangle", {limb: RIG.limb, settings: e.target.checked ? {} : null});
+  }
+  // layers
+  const layers = $("rigLayers");
+  layers.innerHTML = "";
+  for (const l of d.layers) {
+    const row = document.createElement("div");
+    row.className = "ly" + (l.name === RIG.layer ? " sel" : "");
+    row.style.paddingLeft = 4 + l.depth * 12 + "px";
+    row.innerHTML = `<span class="g">${l.group ? "▸" : "·"}</span><span>${escapeHtml(l.name)}</span>`;
+    row.onclick = () => {
+      if (RIG.mode === "chain") { RIG.segments.push(l.name); renderChain(); return; }
+      RIG.layer = l.name === RIG.layer ? null : l.name; buildRigPanel(); drawOverlay();
+    };
+    layers.appendChild(row);
+  }
+  $("rigResetHandle").hidden = !(RIG.handle && d.handles[RIG.handle] && (d.handles[RIG.handle].moved || d.handles[RIG.handle].added));
+}
+
+function drawRig(r) {
+  const d = RIG.data;
+  if (!d) return;
+  const P = (p) => [r.x + p[0] * r.s, r.y + p[1] * r.s];
+  if (RIG.layer) {
+    const l = d.layers.find((l) => l.name === RIG.layer);
+    if (l && l.box) {
+      const [a, b] = [P([l.box[0], l.box[1]]), P([l.box[2], l.box[3]])];
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = "#f0b429"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.setLineDash([]);
+    }
+  }
+  for (const [name, lb] of Object.entries(d.limbs)) {
+    ctx.strokeStyle = name === RIG.limb ? "#fff" : lb.dangle ? "rgba(240,180,41,.9)" : "rgba(79,163,255,.8)";
+    ctx.lineWidth = name === RIG.limb ? 3 : 2;
+    ctx.beginPath();
+    lb.joints.forEach((j, i) => { const [x, y] = P(j); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+  ctx.font = "11px sans-serif";
+  for (const [name, h] of Object.entries(d.handles)) {
+    const at = RIG.drag && RIG.drag.name === name ? RIG.drag.at : h.at;
+    const [x, y] = P(at);
+    const inChain = RIG.chain.indexOf(name);
+    ctx.beginPath(); ctx.arc(x, y, name === RIG.handle ? 7 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = h.added ? "#39c27a" : h.moved ? "#f0b429" : "#4fa3ff";
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke();
+    if (inChain >= 0) { ctx.fillStyle = "#fff"; ctx.fillText(String(inChain + 1), x + 7, y - 7); }
+    if (name === RIG.handle || (RIG.hover === name)) {
+      ctx.fillStyle = "#000a"; const w = ctx.measureText(name).width + 8;
+      ctx.fillRect(x + 8, y + 4, w, 16); ctx.fillStyle = "#fff"; ctx.fillText(name, x + 12, y + 16);
+    }
+  }
+}
+
+function hitHandle(ev) {
+  const r = imgRect(), st = $("stage").getBoundingClientRect();
+  const mx = ev.clientX - st.left, my = ev.clientY - st.top;
+  let best = null, bestD = 12;
+  for (const [name, h] of Object.entries((RIG.data && RIG.data.handles) || {})) {
+    const dd = Math.hypot(r.x + h.at[0] * r.s - mx, r.y + h.at[1] * r.s - my);
+    if (dd < bestD) { best = name; bestD = dd; }
+  }
+  return {name: best, at: [(mx - r.x) / r.s, (my - r.y) / r.s]};
+}
+
+function rigPointerDown(ev) {
+  const h = hitHandle(ev);
+  if (RIG.mode === "add") {
+    const name = prompt(`Name of the new handle in “${RIG.layer}”:`);
+    if (name) cmd("rig_add_handle", {name, layer: RIG.layer, x: h.at[0], y: h.at[1]}).then((r) => r.ok && setRigMode(null));
+    return;
+  }
+  if (!h.name) { RIG.handle = null; buildRigPanel(); drawOverlay(); return; }
+  if (RIG.mode === "chain") {
+    if (!RIG.chain.includes(h.name)) RIG.chain.push(h.name);
+    renderChain(); drawOverlay();
+    return;
+  }
+  RIG.handle = h.name;
+  overlay.setPointerCapture(ev.pointerId);
+  RIG.drag = {name: h.name, at: RIG.data.handles[h.name].at.slice(), start: h.at, moved: false};
+  buildRigPanel(); drawOverlay();
+}
+function rigPointerMove(ev) {
+  const h = hitHandle(ev);
+  if (!RIG.drag) {
+    if (RIG.hover !== h.name) { RIG.hover = h.name; drawOverlay(); }
+    overlay.style.cursor = RIG.mode === "add" ? "crosshair" : h.name ? "grab" : "default";
+    return;
+  }
+  const d = RIG.drag, base = RIG.data.handles[d.name].at;
+  d.at = [base[0] + h.at[0] - d.start[0], base[1] + h.at[1] - d.start[1]];
+  d.moved = d.moved || Math.hypot(h.at[0] - d.start[0], h.at[1] - d.start[1]) > 0.004;
+  drawOverlay();
+}
+function rigPointerUp() {
+  const d = RIG.drag; RIG.drag = null;
+  if (d && d.moved) cmd("rig_move_handle", {name: d.name, x: d.at[0], y: d.at[1]});
+  drawOverlay();
+}
+
+$("rigBtn").onclick = () => cmd("rig_mode", {on: !(S && S.rig_mode)});
+$("rigAddHandle").onclick = () => {
+  if (!RIG.layer) { toast("Pick the layer the handle belongs to (Layers, below)", true); return; }
+  setRigMode("add");
+};
+$("rigNewLimb").onclick = () => setRigMode("chain");
+$("rigCancel").onclick = () => setRigMode(null);
+$("rigResetHandle").onclick = () => cmd("rig_reset_handle", {name: RIG.handle});
+
 // ---------------------------------------------------------------- dragger
 const overlay = $("overlay");
 const ctx = overlay.getContext("2d");
@@ -538,6 +733,7 @@ function drawOverlay() {
     overlay.width = Math.round(st.width); overlay.height = Math.round(st.height);
   }
   ctx.clearRect(0, 0, overlay.width, overlay.height);
+  if (S && S.rig_mode) { drawRig(imgRect()); return; }
   if (!S || S.state === "playing") return;
   const r = imgRect();
   for (const [limb, h] of Object.entries(S.handles || {})) {
@@ -567,6 +763,7 @@ function hitLimb(ev) {
 }
 
 overlay.addEventListener("pointermove", (ev) => {
+  if (S && S.rig_mode) return rigPointerMove(ev);
   if (!drag) { overlay.style.cursor = hitLimb(ev).limb ? "grab" : "default"; return; }
   const h = hitLimb(ev);
   drag.x = h.x; drag.y = h.y;
@@ -575,6 +772,7 @@ overlay.addEventListener("pointermove", (ev) => {
   drawOverlay();
 });
 overlay.addEventListener("pointerdown", (ev) => {
+  if (S && S.rig_mode) return rigPointerDown(ev);
   if (!S || S.state === "playing") return;
   const h = hitLimb(ev);
   if (!h.limb) return;
@@ -587,7 +785,7 @@ const endDrag = () => {
   if (!drag) return;
   cmd("drag", {limb: drag.limb, x: drag.x, y: drag.y}).then(() => cmd("drag", {limb: drag.limb, phase: "end"}).then(() => (drag = null)));
 };
-overlay.addEventListener("pointerup", endDrag);
+overlay.addEventListener("pointerup", (ev) => (S && S.rig_mode ? rigPointerUp(ev) : endDrag()));
 overlay.addEventListener("pointercancel", endDrag);
 overlay.addEventListener("dblclick", (ev) => {
   const h = hitLimb(ev);
@@ -605,7 +803,7 @@ function render() {
   st.className = "status " + S.state;
   const txt = {live: "Live", countdown: "Get ready…", recording: "Recording", playing: "Playing"}[S.state];
   $("statusText").textContent = S.state === "playing" && S.playing
-    ? `${S.playing.paused ? "Paused" : "Playing"} ${nameOf(S.playing.name)}` : txt;
+    ? `${S.playing.paused ? "Paused" : "Playing"} ${nameOf(S.playing.name)}` : S.rig_mode ? "Rigging" : txt;
 
   $("recordBtn").classList.toggle("on", S.state === "recording" || S.state === "countdown");
   $("recBadge").style.display = S.state === "recording" ? "block" : "none";
@@ -671,6 +869,11 @@ function render() {
     if (m.t > (render.seen || 0)) { toast(m.text, m.level === "error"); render.seen = m.t; }
   }
   if (S.last_take !== lastTake) { lastTake = S.last_take; if (lastTake) { selectedTake = lastTake; } }
+  $("rigBtn").classList.toggle("on", !!S.rig_mode);
+  document.body.classList.toggle("rigging", !!S.rig_mode);
+  $("rigPanel").hidden = !S.rig_mode;
+  if (S.rig_mode && S.rig_version !== RIG.version) loadRig();
+  if (!S.rig_mode && RIG.mode) setRigMode(null);
   if (S.takes_version !== takesVersion) { takesVersion = S.takes_version; loadTakes(); if (ED.id) loadEditor(); }
   if (ED.id) drawEditor();
   if (S.state !== "playing" && audio && audio.ended) audio = null;

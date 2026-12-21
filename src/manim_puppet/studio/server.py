@@ -9,6 +9,7 @@ Only listens on 127.0.0.1. Routes:
 * ``/api/state``              JSON status
 * ``/api/takes``              JSON list of takes
 * ``/api/takes/<id>/code``    a Manim scene that replays the take
+* ``/api/takes/<id>/data``    channels, lip sync and waveform for the take editor
 * ``/takes/<file>``           take files (audio for playback, JSON)
 * ``POST /api/cmd``           ``{"cmd": ..., ...}`` controls
 """
@@ -95,6 +96,12 @@ def _handler(studio: Studio):
                 return self._json(studio.status())
             if path == "/api/takes":
                 return self._json(studio.takes())
+            m = re.match(r"^/api/takes/([a-z0-9_-]+)/data$", path)
+            if m:
+                try:
+                    return self._json(studio.take_data(m.group(1)))
+                except KeyError:
+                    return self._send(404, b"no such take", "text/plain")
             m = re.match(r"^/api/takes/([a-z0-9_-]+)/code$", path)
             if m:
                 try:
@@ -141,7 +148,16 @@ def run_command(studio: Studio, msg: dict):
     elif cmd == "stop":
         studio.stop()
     elif cmd == "play":
-        studio.play(msg["take"], loop=bool(msg.get("loop", False)))
+        studio.play(msg["take"], loop=bool(msg.get("loop", False)), start=float(msg.get("start", 0.0)))
+    elif cmd == "seek":
+        studio.seek(msg["take"], float(msg["t"]), paused=bool(msg.get("paused", True)))
+    elif cmd == "pause":
+        studio.pause()
+    elif cmd == "edit_take":
+        ops = msg["ops"]
+        if not isinstance(ops, list) or not all(isinstance(o, dict) for o in ops):
+            raise ValueError("ops must be a list of edits")
+        return {"take": studio.edit_take(msg["take"], ops, save_as=msg.get("save_as"))}
     elif cmd == "rest_pose":
         studio.set_rest_pose()
     elif cmd == "camera":

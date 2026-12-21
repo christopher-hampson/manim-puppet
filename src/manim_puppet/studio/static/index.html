@@ -78,10 +78,39 @@
     </section>
   </aside>
 
-  <section class="panel takes">
+  <section class="panel takes" id="takesPanel">
     <div class="panel-title">Takes <span class="hint" id="takesDir"></span></div>
     <div class="progress" id="progress"><div id="progressFill"></div></div>
     <div id="takeList" class="take-list"></div>
+    <div id="editor" class="editor" hidden>
+      <div class="ed-bar">
+        <button id="edBack" class="ghost" title="Back to the takes list (Esc)">← Takes</button>
+        <b id="edName"></b>
+        <button id="edPlay" title="Play / pause from the playhead (Space)">▶</button>
+        <span class="ed-time" id="edTime">0.00 / 0.00 s</span>
+        <span class="ed-sel" id="edSel">Drag on the timeline to select</span>
+        <span class="spacer"></span>
+        <label class="small check" title="Write edits to a new take and keep this one as it is"><input type="checkbox" id="edCopy"> Save as copy</label>
+      </div>
+      <div class="ed-tools">
+        <span class="ed-group" title="Change the length of the take (motion, lip sync and sound together)">
+          <button data-ed="trim" title="Keep only the selection">Trim to selection</button>
+          <button data-ed="cut" title="Remove the selection and close the gap">Cut</button>
+        </span>
+        <span class="ed-group" title="Hand-tune the ticked channels (in the selection, or all of the take)">
+          <button data-ed="scale" title="Exaggerate or tone down movement away from rest">Scale ×</button><input type="number" id="edFactor" value="1.5" step="0.1" min="0" max="5">
+          <button data-ed="smooth" title="Smooth out jitter">Smooth</button><input type="number" id="edSmooth" value="0.3" step="0.05" min="0.05" max="2"><span class="small">s</span>
+          <button data-ed="rest" title="Hold at rest: flattens a bad moment">Rest</button>
+          <button data-ed="offset" title="Shift the values up or down">Offset +</button><input type="number" id="edOffset" value="0.1" step="0.05">
+          <button id="edDraw" class="toggle" title="Draw a new curve for the highlighted channel">✎ Draw</button>
+          <button data-ed="delete" title="Remove the ticked channels from the take">Delete channels</button>
+        </span>
+      </div>
+      <div class="ed-main">
+        <div class="ed-channels" id="edChannels"></div>
+        <div class="ed-canvas-wrap"><canvas id="edCanvas"></canvas></div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -99,6 +128,7 @@
     <tr><td><kbd>R</kbd></td><td>Record (with countdown)</td></tr>
     <tr><td><kbd>Space</kbd> / <kbd>Esc</kbd></td><td>Stop recording or playback; Space plays the selected take</td></tr>
     <tr><td><kbd>P</kbd></td><td>Set rest pose</td></tr>
+    <tr><td>✎ on a take</td><td>Edit it: click the timeline to scrub, drag to select, then trim, cut or hand-tune the ticked channels</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo / redo: deleted and recorded takes, renames, settings, Save settings to puppet</td></tr>
     <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>Q</kbd>…</td><td>Triggers (see the Triggers panel)</td></tr>
     <tr><td>Drag a hand</td><td>Dragger: moves the arm with IK. Double-click a held hand to let go.</td></tr>

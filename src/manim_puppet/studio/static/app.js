@@ -237,7 +237,7 @@ async function loadTakes() {
         <div class="meta">${escapeHtml(t.recorded)}${t.audio ? " · audio" : ""}</div></div>
       <div class="meta">${t.duration.toFixed(1)} s${t.layered_over ? `<br>over ${escapeHtml(t.layered_over)}` : ""}</div>
       <div class="kinds">${t.kinds.map((k) => `<span>${k}</span>`).join("")}</div>
-      <div><button class="code" title="Manim code">{ }</button> <button class="del" title="Delete">✕</button></div>`;
+      <div><button class="edit" title="Edit: trim, cut, hand-tune">✎</button> <button class="code" title="Manim code">{ }</button> <button class="del" title="Delete (Ctrl+Z to undo)">✕</button></div>`;
     row.onclick = () => { selectedTake = t.id; document.querySelectorAll(".take").forEach((r) => r.classList.toggle("selected", r === row)); };
     row.querySelector(".play").onclick = (e) => { e.stopPropagation(); playTake(t); };
     row.querySelector(".del").onclick = async (e) => {
@@ -245,6 +245,7 @@ async function loadTakes() {
       await cmd("delete_take", {take: t.id});   // undoable: Ctrl+Z brings it back
       loadTakes();
     };
+    row.querySelector(".edit").onclick = (e) => { e.stopPropagation(); openEditor(t.id); };
     row.querySelector(".code").onclick = async (e) => {
       e.stopPropagation();
       $("codeText").textContent = await (await fetch(`/api/takes/${t.id}/code`)).text();
@@ -270,6 +271,254 @@ async function playTake(t) {
 function stopAudio() { if (audio) { audio.pause(); audio = null; } }
 
 async function stopAll() { stopAudio(); await cmd("stop"); }
+
+// ---------------------------------------------------------------- take editor
+const GROUPS = [
+  ["Face", (k) => /^head_/.test(k)], ["Eyebrows", (k) => /^brow_/.test(k)], ["Eyes", (k) => /^(gaze|blink)_/.test(k)],
+  ["Mouth", (k) => /^(mouth_open|smile)$/.test(k)], ["Arms", (k) => k.startsWith("arm.")],
+  ["Dragged limbs", (k) => k.startsWith("limb.")], ["Triggers", (k) => k.startsWith("swap.")], ["Other", () => true],
+];
+const COLORS = ["#4fa3ff", "#f0b429", "#39c27a", "#ff6b9a", "#b38cff", "#5fd4d4", "#ff8f40", "#d4e157"];
+const ED = {id: null, data: null, ticked: new Set(), focus: null, sel: null, draw: false, drag: null, version: null};
+
+async function openEditor(id) {
+  ED.id = id; ED.sel = null; ED.draw = false;
+  $("edDraw").classList.remove("on");
+  await loadEditor(true);
+  $("takeList").hidden = true; $("editor").hidden = false;
+  document.querySelector("main").classList.add("editing");
+  await cmd("seek", {take: id, t: 0});
+  requestAnimationFrame(drawEditor);
+}
+
+function closeEditor() {
+  ED.id = null;
+  $("editor").hidden = true; $("takeList").hidden = false;
+  document.querySelector("main").classList.remove("editing");
+  stopAll();
+}
+
+async function loadEditor(first = false) {
+  const r = await fetch(`/api/takes/${ED.id}/data`);
+  if (!r.ok) { closeEditor(); return; }
+  ED.data = await r.json();
+  const names = Object.keys(ED.data.channels);
+  if (first) {
+    ED.ticked = new Set(names.filter((k) => /^head_(turn|tilt|x|y)$/.test(k) || /^arm\..*\.(x|y)$/.test(k)));
+    if (!ED.ticked.size) ED.ticked = new Set(names.slice(0, 3));
+    ED.focus = [...ED.ticked][0] || names[0] || null;
+  }
+  ED.ticked = new Set([...ED.ticked].filter((k) => k in ED.data.channels));
+  if (!(ED.focus in ED.data.channels)) ED.focus = [...ED.ticked][0] || names[0] || null;
+  $("edName").textContent = ED.data.name;
+  buildChannelList();
+  drawEditor();
+}
+
+function buildChannelList() {
+  const root = $("edChannels");
+  root.innerHTML = "";
+  const left = new Set(Object.keys(ED.data.channels));
+  let ci = 0;
+  for (const [title, test] of GROUPS) {
+    const keys = [...left].filter(test).sort();
+    if (!keys.length) continue;
+    keys.forEach((k) => left.delete(k));
+    const g = document.createElement("div");
+    g.className = "grp"; g.textContent = title;
+    root.appendChild(g);
+    for (const k of keys) {
+      const color = COLORS[ci++ % COLORS.length];
+      ED.color = ED.color || {}; ED.color[k] = color;
+      const lab = document.createElement("label");
+      lab.className = k === ED.focus ? "focus" : "";
+      lab.title = "Tick to show and edit; click the name to highlight (Draw uses it)";
+      lab.innerHTML = `<input type="checkbox" ${ED.ticked.has(k) ? "checked" : ""}><span class="sw" style="background:${color}"></span><span>${escapeHtml(k)}</span>`;
+      lab.querySelector("input").onchange = (e) => { e.target.checked ? ED.ticked.add(k) : ED.ticked.delete(k); drawEditor(); };
+      lab.querySelector("span:last-child").onclick = (e) => { e.preventDefault(); ED.focus = k; ED.ticked.add(k); buildChannelList(); drawEditor(); };
+      root.appendChild(lab);
+    }
+  }
+}
+
+const edCanvas = $("edCanvas");
+const STRIP = 30;   // waveform + lip sync strip at the top
+
+function edGeom() {
+  const r = edCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  if (edCanvas.width !== Math.round(r.width * dpr) || edCanvas.height !== Math.round(r.height * dpr)) {
+    edCanvas.width = Math.round(r.width * dpr); edCanvas.height = Math.round(r.height * dpr);
+  }
+  const dur = Math.max((ED.data && ED.data.duration) || 1, 0.01);
+  return {w: r.width, h: r.height, dpr, dur, x: (t) => 8 + (t / dur) * (r.width - 16), t: (x) => Math.min(dur, Math.max(0, (x - 8) / (r.width - 16) * dur))};
+}
+
+function chanRange(k) {
+  const v = ED.data.channels[k];
+  let lo = Math.min(...v, ED.data.rest[k]), hi = Math.max(...v, ED.data.rest[k]);
+  if (hi - lo < 0.2) { const m = (hi + lo) / 2; lo = m - 0.1; hi = m + 0.1; }
+  const pad = (hi - lo) * 0.12;
+  return [lo - pad, hi + pad];
+}
+
+function edY(k, v, g) {
+  const [lo, hi] = ED.range && ED.range[k] || chanRange(k);
+  return STRIP + 6 + (1 - (v - lo) / (hi - lo)) * (g.h - STRIP - 12);
+}
+function edV(k, y, g) {
+  const [lo, hi] = ED.range[k];
+  return lo + (1 - (y - STRIP - 6) / (g.h - STRIP - 12)) * (hi - lo);
+}
+
+function drawEditor() {
+  if (!ED.id || !ED.data) return;
+  const g = edGeom();
+  const c = edCanvas.getContext("2d");
+  c.setTransform(g.dpr, 0, 0, g.dpr, 0, 0);
+  c.clearRect(0, 0, g.w, g.h);
+  const d = ED.data;
+  // seconds grid
+  c.strokeStyle = "#2a2d31"; c.fillStyle = "#6b7178"; c.font = "10px sans-serif"; c.lineWidth = 1;
+  const step = d.duration > 20 ? 5 : d.duration > 8 ? 2 : 1;
+  for (let t = 0; t <= d.duration + 1e-6; t += step) {
+    c.beginPath(); c.moveTo(g.x(t), STRIP); c.lineTo(g.x(t), g.h); c.stroke();
+    c.fillText(t + "s", g.x(t) + 2, g.h - 3);
+  }
+  // waveform and lip sync
+  if (d.waveform.length) {
+    c.fillStyle = "#3b4a5c";
+    const mid = STRIP / 2;
+    for (let i = 0; i < d.waveform.length; i++) {
+      const x = g.x(i / d.waveform_rate), a = d.waveform[i] * (STRIP / 2 - 2);
+      c.fillRect(x, mid - a, Math.max(1, (g.w - 16) / d.duration / d.waveform_rate), 2 * a);
+    }
+  }
+  c.fillStyle = "#c9d1d9"; c.font = "10px sans-serif";
+  d.visemes.forEach(([t, v], i) => {
+    const next = i + 1 < d.visemes.length ? d.visemes[i + 1][0] : d.duration;
+    if (v !== "Neutral" && g.x(next) - g.x(t) > 14) c.fillText(v, g.x(t) + 2, STRIP - 4);
+  });
+  c.strokeStyle = "#3a3f45"; c.beginPath(); c.moveTo(0, STRIP + 0.5); c.lineTo(g.w, STRIP + 0.5); c.stroke();
+  // selection
+  if (ED.sel) {
+    const [a, b] = ED.sel;
+    c.fillStyle = "rgba(79,163,255,.14)";
+    c.fillRect(g.x(a), STRIP, g.x(b) - g.x(a), g.h - STRIP);
+  }
+  // curves
+  ED.range = {};
+  for (const k of ED.ticked) ED.range[k] = chanRange(k);
+  const order = [...ED.ticked].sort((a, b) => (a === ED.focus) - (b === ED.focus));
+  for (const k of order) {
+    const v = d.channels[k];
+    c.strokeStyle = ED.color[k]; c.lineWidth = k === ED.focus ? 2.2 : 1.2;
+    c.globalAlpha = k === ED.focus ? 1 : 0.75;
+    c.beginPath();
+    v.forEach((y, i) => { const X = g.x(d.times[i]), Y = edY(k, y, g); i ? c.lineTo(X, Y) : c.moveTo(X, Y); });
+    c.stroke();
+    if (k === ED.focus) {   // rest line
+      c.setLineDash([3, 4]); c.globalAlpha = 0.5; c.beginPath();
+      const Y = edY(k, d.rest[k], g); c.moveTo(8, Y); c.lineTo(g.w - 8, Y); c.stroke(); c.setLineDash([]);
+    }
+    c.globalAlpha = 1;
+  }
+  // the curve being drawn
+  if (ED.drag && ED.drag.mode === "draw" && ED.drag.points.length > 1) {
+    c.strokeStyle = "#fff"; c.lineWidth = 2; c.beginPath();
+    ED.drag.points.forEach(([t, v], i) => { const X = g.x(t), Y = edY(ED.focus, v, g); i ? c.lineTo(X, Y) : c.moveTo(X, Y); });
+    c.stroke();
+  }
+  // playhead
+  const pos = S && S.playing && S.playing.name === ED.id ? S.playing.position : 0;
+  c.strokeStyle = "#ff3b3b"; c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(g.x(pos), 0); c.lineTo(g.x(pos), g.h); c.stroke();
+  $("edTime").textContent = `${pos.toFixed(2)} / ${d.duration.toFixed(2)} s`;
+  $("edSel").textContent = ED.sel ? `Selected ${ED.sel[0].toFixed(2)}–${ED.sel[1].toFixed(2)} s (${(ED.sel[1] - ED.sel[0]).toFixed(2)} s)` : "Whole take · drag on the timeline to select";
+  $("edPlay").textContent = S && S.state === "playing" && S.playing && !S.playing.paused ? "❚❚" : "▶";
+}
+
+edCanvas.addEventListener("pointerdown", (ev) => {
+  if (!ED.data) return;
+  const g = edGeom(), r = edCanvas.getBoundingClientRect();
+  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  edCanvas.setPointerCapture(ev.pointerId);
+  if (ED.draw) {
+    if (!ED.focus) { toast("Click a channel name to draw it", true); return; }
+    ED.range = ED.range || {}; ED.range[ED.focus] = ED.range[ED.focus] || chanRange(ED.focus);
+    ED.drag = {mode: "draw", points: [[g.t(x), edV(ED.focus, y, g)]]};
+  } else {
+    ED.drag = {mode: "select", x0: x, t0: g.t(x)};
+  }
+});
+edCanvas.addEventListener("pointermove", (ev) => {
+  if (!ED.drag) return;
+  const g = edGeom(), r = edCanvas.getBoundingClientRect();
+  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  if (ED.drag.mode === "draw") {
+    const t = g.t(x), pts = ED.drag.points;
+    if (t > pts[pts.length - 1][0] + 1e-3) pts.push([t, edV(ED.focus, y, g)]);   // left to right
+  } else if (Math.abs(x - ED.drag.x0) > 3) {
+    const t = g.t(x);
+    ED.sel = [Math.min(t, ED.drag.t0), Math.max(t, ED.drag.t0)];
+  }
+  drawEditor();
+});
+edCanvas.addEventListener("pointerup", async (ev) => {
+  const d = ED.drag; ED.drag = null;
+  if (!d) return;
+  if (d.mode === "draw") {
+    if (d.points.length > 1) await edit([{op: "draw", channels: [ED.focus], points: d.points}]);
+    drawEditor();
+    return;
+  }
+  const r = edCanvas.getBoundingClientRect();
+  if (Math.abs(ev.clientX - r.left - d.x0) <= 3) {   // a click: scrub there
+    ED.sel = null;
+    await cmd("seek", {take: ED.id, t: d.t0});
+  }
+  drawEditor();
+});
+
+async function edit(ops) {
+  const save_as = $("edCopy").checked ? "" : undefined;
+  const r = await cmd("edit_take", {take: ED.id, ops, ...(save_as !== undefined ? {save_as} : {})});
+  if (!r.ok) return;
+  if (r.take && r.take !== ED.id) { toast("Saved as a new take"); ED.id = r.take; }
+  if (ops.some((o) => o.op === "trim" || o.op === "cut")) ED.sel = null;
+  await loadEditor();
+  loadTakes();
+}
+
+function edChannels() {
+  if (!ED.ticked.size) { toast("Tick the channels to change", true); return null; }
+  return [...ED.ticked];
+}
+
+document.querySelectorAll("[data-ed]").forEach((b) => b.onclick = () => {
+  const kind = b.dataset.ed, range = ED.sel ? {start: ED.sel[0], end: ED.sel[1]} : {};
+  if (kind === "trim" || kind === "cut") {
+    if (!ED.sel) { toast("Drag on the timeline to select a part first", true); return; }
+    return edit([{op: kind, ...range}]);
+  }
+  const channels = edChannels();
+  if (!channels) return;
+  if (kind === "delete") return edit([{op: "delete", channels}]);
+  const extra = kind === "scale" ? {factor: +$("edFactor").value} : kind === "smooth" ? {seconds: +$("edSmooth").value}
+    : kind === "offset" ? {amount: +$("edOffset").value} : {};
+  edit([{op: kind, channels, ...range, ...extra}]);
+});
+$("edDraw").onclick = () => { ED.draw = !ED.draw; $("edDraw").classList.toggle("on", ED.draw); edCanvas.style.cursor = ED.draw ? "cell" : "crosshair"; };
+$("edBack").onclick = closeEditor;
+$("edPlay").onclick = () => edTogglePlay();
+async function edTogglePlay() {
+  if (S && S.state === "playing" && S.playing && !S.playing.paused) await cmd("pause");
+  else {
+    const pos = S && S.playing && S.playing.name === ED.id ? S.playing.position : 0;
+    await cmd("seek", {take: ED.id, t: pos >= ED.data.duration - 0.02 ? 0 : pos, paused: false});
+  }
+}
+window.addEventListener("resize", drawEditor);
 
 // ---------------------------------------------------------------- dragger
 const overlay = $("overlay");
@@ -355,7 +604,8 @@ function render() {
   const st = $("status");
   st.className = "status " + S.state;
   const txt = {live: "Live", countdown: "Get ready…", recording: "Recording", playing: "Playing"}[S.state];
-  $("statusText").textContent = S.state === "playing" && S.playing ? `Playing ${nameOf(S.playing.name)}` : txt;
+  $("statusText").textContent = S.state === "playing" && S.playing
+    ? `${S.playing.paused ? "Paused" : "Playing"} ${nameOf(S.playing.name)}` : txt;
 
   $("recordBtn").classList.toggle("on", S.state === "recording" || S.state === "countdown");
   $("recBadge").style.display = S.state === "recording" ? "block" : "none";
@@ -421,7 +671,8 @@ function render() {
     if (m.t > (render.seen || 0)) { toast(m.text, m.level === "error"); render.seen = m.t; }
   }
   if (S.last_take !== lastTake) { lastTake = S.last_take; if (lastTake) { selectedTake = lastTake; } }
-  if (S.takes_version !== takesVersion) { takesVersion = S.takes_version; loadTakes(); }
+  if (S.takes_version !== takesVersion) { takesVersion = S.takes_version; loadTakes(); if (ED.id) loadEditor(); }
+  if (ED.id) drawEditor();
   if (S.state !== "playing" && audio && audio.ended) audio = null;
 }
 
@@ -463,6 +714,11 @@ document.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   if (k === "r" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (S && S.state === "live") cmd("record"); else stopAll(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (ED.id && (k === " " || k === "escape")) {
+    e.preventDefault();
+    if (k === " ") edTogglePlay(); else closeEditor();
+    return;
+  }
   if (k === " ") {
     e.preventDefault();
     if (S && S.state !== "live") stopAll();

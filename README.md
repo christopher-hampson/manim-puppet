@@ -203,7 +203,22 @@ sam.perform(motion=sam.take("take-1"),
 self.wait(4)
 ```
 
-**Undo and redo.** Recording, deleting and renaming takes, every setting and **Save settings to puppet** can be undone, and redone, for as long as the studio runs. A slider drag counts as one step. Nothing is deleted straight away: a deleted take moves into the session's undo folder (`~/.cache/manim-puppet/studio/<session>/`), and undo moves it back. These folders are kept for a week, then cleared when a studio starts.
+**Editing takes.** Click **✎** on a take to open it on a timeline, with its sound, lip sync and a curve for each channel. Click the timeline to scrub (the puppet holds that frame), drag to select a part, and **Space** plays from the playhead.
+
+* **Trim to selection** and **Cut** change the take's length. The motion, lip sync and sound are cut together, so they stay in step.
+* Tick channels on the left to hand-tune them, in the selection or across the whole take:
+  * **Scale ×** exaggerates movement (above 1) or tones it down (below 1), measured from rest;
+  * **Smooth** takes out jitter;
+  * **Rest** holds the channel at rest, to flatten a bad moment;
+  * **Offset** shifts it up or down;
+  * **✎ Draw** lets you draw a new curve for the highlighted channel;
+  * **Delete channels** removes them from the take.
+* Edits ease in and out over 0.15 s at the edges of the selection, so the puppet never jumps.
+* Tick **Save as copy** to write the result as a new take and keep the original. Otherwise the take changes in place, and **Undo** puts it back.
+
+The same edits work from Python, through `manim_puppet.studio.editing`.
+
+**Undo and redo.** Recording, editing, deleting and renaming takes, every setting and **Save settings to puppet** can be undone, and redone, for as long as the studio runs. A slider drag counts as one step. Nothing is deleted straight away: a deleted take moves into the session's undo folder (`~/.cache/manim-puppet/studio/<session>/`), and undo moves it back. These folders are kept for a week, then cleared when a studio starts.
 
 Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 

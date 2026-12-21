@@ -39,6 +39,7 @@ from ..lipsync import SR, classify, features, lipsync
 from ..naming import norm
 from ..puppet import Puppet
 from ..tracks import MotionTrack, Pose, VisemeTrack
+from . import editing
 from .history import History, restore_bytes
 
 FACE = ("head_x", "head_y", "head_tilt", "head_turn", "head_nod", "head_scale")
@@ -763,19 +764,46 @@ class Studio:
             self.playing = None
             self.state = "live"
 
-    def play(self, name: str, loop: bool = False):
+    def play(self, name: str, loop: bool = False, start: float = 0.0, paused: bool = False):
+        """Play a take (from ``start`` seconds), or show it paused at ``start``."""
+        name = _safe_stem(name)
         info = self.take_files(name)
         motion = MotionTrack.load(info["motion"])
         vis = VisemeTrack.load(info["visemes"]) if info.get("visemes") else None
+        duration = max(motion.duration, vis.duration if vis else 0)
+        start = float(min(max(start, 0.0), duration))
 
         def run(p: Puppet):
             p.reset_pose()
             p.swaps.clear()
             p.perform(lipsync=vis, motion=motion, loop=loop)
+            p._performance.start = p.time - start
         self.call(run)
-        self.playing = {"name": name, "start": time.monotonic(),
-                        "duration": max(motion.duration, vis.duration if vis else 0), "loop": loop}
+        self.playing = {"name": name, "start": time.monotonic() - start, "duration": duration,
+                        "loop": loop, "paused": paused, "position": start}
         self.state = "playing"
+
+    def seek(self, name: str, t: float, paused: bool = True):
+        """Show a take at ``t`` seconds (scrubbing). Keeps playing if ``paused`` is False."""
+        name = _safe_stem(name)
+        if self.state in ("countdown", "recording"):
+            raise ValueError("stop recording first")
+        if not (self.playing and self.playing["name"] == name):
+            return self.play(name, start=t, paused=paused)
+        t = float(min(max(t, 0.0), self.playing["duration"]))
+        self.playing.update(paused=paused, position=t, start=time.monotonic() - t)
+
+        def run(p: Puppet):
+            if p._performance is not None:
+                p._performance.start = p.time - t
+        self.call(run)
+
+    def pause(self):
+        if self.state == "playing" and self.playing and not self.playing.get("paused"):
+            pos = time.monotonic() - self.playing["start"]
+            if self.playing["loop"] and self.playing["duration"] > 0:
+                pos %= self.playing["duration"]
+            self.seek(self.playing["name"], pos, paused=True)
 
     def _sample_loop(self):
         period = 1.0 / RECORD_RATE
@@ -785,7 +813,8 @@ class Studio:
             time.sleep(max(0.0, nxt - time.monotonic()))
             if self.state == "countdown" and time.monotonic() >= self.countdown_end:
                 self._begin_recording()
-            if self.state == "playing" and self.playing and not self.playing["loop"]:
+            if self.state == "playing" and self.playing and not self.playing["loop"] \
+                    and not self.playing.get("paused"):
                 if time.monotonic() - self.playing["start"] > self.playing["duration"] + 0.2:
                     self.playing = None
                     self.state = "live"
@@ -1036,6 +1065,98 @@ class Studio:
             lines.insert(0, f"# Paths are relative to {base.name}/: render from that folder.")
         return "\n".join(lines) + "\n"
 
+    # ------------------------------------------------------------ editing takes
+    def load_take(self, stem: str) -> editing.Take:
+        files = self.take_files(stem)
+        audio, sr = editing.read_wav(files["audio"]) if "audio" in files else (None, SR)
+        vis = VisemeTrack.load(files["visemes"]) if "visemes" in files else None
+        return editing.Take(MotionTrack.load(files["motion"]), vis, audio, sr)
+
+    def _write_take(self, stem: str, take: editing.Take):
+        stem = _safe_stem(stem)
+        take.motion.save(self.takes_dir / f"{stem}.motion.json")
+        vis_path, wav = self.takes_dir / f"{stem}.visemes.json", self.takes_dir / f"{stem}.wav"
+        if take.visemes is not None:
+            take.visemes.save(vis_path)
+        else:
+            vis_path.unlink(missing_ok=True)
+        if take.audio is not None:
+            write_wav(wav, take.audio, take.sr)
+        else:
+            wav.unlink(missing_ok=True)
+
+    def _take_paths(self, stem: str) -> list[Path]:
+        stem = _safe_stem(stem)
+        return [self.takes_dir / f"{stem}{suf}" for suf in (".motion.json", ".visemes.json", ".wav")]
+
+    def edit_take(self, stem: str, ops: list[dict], save_as: str | None = None) -> str:
+        """Apply edits (see :mod:`~manim_puppet.studio.editing`) to a take.
+
+        Changes the take in place (undoable), or with ``save_as`` writes a new
+        take with that name and leaves this one alone. Returns the edited
+        take's id."""
+        if self.state in ("countdown", "recording"):
+            raise ValueError("stop recording before you edit a take")
+        stem = _safe_stem(stem)
+        if not ops:
+            return stem
+        take = editing.apply_all(self.load_take(stem), list(ops))
+        name = self._take_name(stem)
+        if save_as is not None:
+            new = self._new_take_name()
+            target = _safe_stem(new)
+            take.motion.meta = {**take.motion.meta, "name": (save_as.strip() or f"{name} (edited)")[:80],
+                                "edited_from": name}
+            self._write_take(target, take)
+            made = [p for p in self._take_paths(target) if p.exists()]
+            moved: list = []
+            self.history.push(f"save {take.motion.meta['name']}",
+                              lambda: (moved.__setitem__(slice(None), self.history.stash(made)),
+                                       self._takes_changed()),
+                              lambda: (self.history.unstash(moved), self._takes_changed()))
+        else:
+            target = stem
+            paths = self._take_paths(stem)
+            before = {p: self.history.snapshot(p) for p in paths}
+            self._write_take(stem, take)
+            after = {p: self.history.snapshot(p) for p in paths}
+            kinds = ", ".join(sorted({op["op"] for op in ops}))
+
+            def put(state):
+                for p, data in state.items():
+                    restore_bytes(p, data)
+                self._takes_changed()
+                self._reload_if_shown(stem)
+            self.history.push(f"{kinds} {name}", lambda: put(before), lambda: put(after))
+        self._takes_changed()
+        self._reload_if_shown(target)
+        return target
+
+    def _reload_if_shown(self, stem: str):
+        pl = self.playing
+        if self.state == "playing" and pl and pl["name"] == stem:
+            try:
+                self.play(stem, loop=pl["loop"], start=min(pl.get("position", 0.0), 1e9),
+                          paused=pl.get("paused", False))
+            except KeyError:
+                self.stop()
+
+    def take_data(self, stem: str) -> dict:
+        """Everything the take editor draws: channels, rest values, lip sync, a waveform."""
+        take = self.load_take(stem)
+        m = take.motion
+        wave_peaks = []
+        if take.audio is not None and len(take.audio):
+            n = max(1, int(take.sr / 50))                       # 50 peaks a second
+            x = np.abs(take.audio[: len(take.audio) // n * n]).reshape(-1, n).max(axis=1)
+            wave_peaks = [round(float(v), 3) for v in x]
+        return {"id": _safe_stem(stem), "name": self._take_name(stem), "duration": take.duration,
+                "times": [round(float(t), 4) for t in m.times],
+                "channels": {k: [round(float(v), 4) for v in vals] for k, vals in sorted(m.channels.items())},
+                "rest": {k: editing.rest_value(k) for k in m.channels},
+                "visemes": [[round(t, 3), v] for t, v in take.visemes.keys] if take.visemes else [],
+                "waveform": wave_peaks, "waveform_rate": 50}
+
     def save_settings_to_puppet(self) -> Path:
         """Write strengths, limits, turner and breathing to the puppet's ``.toml``."""
         if self.settings_path.suffix.lower() != ".toml":
@@ -1153,6 +1274,9 @@ class Studio:
                     self.log(str(exc), "error")
             now = time.monotonic()
             dt, last = now - last, now
+            pl = self.playing
+            if self.state == "playing" and pl and pl.get("paused") and p._performance is not None:
+                p._performance.start = p.time + dt - pl["position"]   # hold the frame
             try:
                 self._pose_live(p, now)
                 p._tick(dt)
@@ -1243,9 +1367,12 @@ class Studio:
         rec_t = now - self.rec_start if self.state == "recording" else 0.0
         play = None
         if self.state == "playing" and self.playing:
-            pos = now - self.playing["start"]
-            if self.playing["loop"] and self.playing["duration"] > 0:
-                pos %= self.playing["duration"]
+            if self.playing.get("paused"):
+                pos = self.playing["position"]
+            else:
+                pos = now - self.playing["start"]
+                if self.playing["loop"] and self.playing["duration"] > 0:
+                    pos %= self.playing["duration"]
             play = {**self.playing, "position": pos}
         with self._lock:
             face = {k: round(v, 3) for k, v in self.face_raw.items()} if self.face_found else {}

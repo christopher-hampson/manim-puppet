@@ -178,6 +178,8 @@ class Puppet(VGroup):
         self._arm_bend: dict[str, float] = {}
         self.time = 0.0
         self._performance: _Performance | None = None
+        #: a performance played by the Perform animation (on top of ``_performance``)
+        self._clip: _Performance | None = None
         self._blink_auto = auto_blink
         self._next_blink = 2.0
         self._blink_start = None
@@ -873,8 +875,11 @@ class Puppet(VGroup):
     def effective_pose(self) -> Pose:
         """The base pose plus any running performance and auto-blink."""
         pose = self.pose.copy()
-        perf = self._performance
-        if perf:
+        if self._playing():
+            self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}
+        for perf in (self._performance, self._clip):   # the clip plays on top
+            if not perf:
+                continue
             t = self.time - perf.start
             if perf.loop and perf.duration > 0:
                 t %= perf.duration
@@ -905,7 +910,7 @@ class Puppet(VGroup):
         if not names:
             return
         v = motion.sample(t, only=names)
-        self._perf_arms = self.arms_from_channels(v)
+        self._perf_arms.update(self.arms_from_channels(v))
         limbs, swaps = {}, {}
         for name in self.limbs:
             on = v.get(f"limb.{name}.on")
@@ -916,7 +921,11 @@ class Puppet(VGroup):
                 opts = [c for c in self.nodes[key].children if c not in self._handle_keys]
                 i = int(round(v[f"swap.{n}"]))
                 swaps[key] = opts[i] if 0 <= i < len(opts) else None
-        self._perf_limbs, self._perf_swaps = limbs, swaps
+        self._perf_limbs.update(limbs)
+        self._perf_swaps.update(swaps)
+
+    def _playing(self) -> bool:
+        return self._performance is not None or self._clip is not None
 
     # ---------------------------------------------------------- tracked arms
     def arm_sides(self) -> dict[str, str]:
@@ -972,7 +981,7 @@ class Puppet(VGroup):
 
         Pins and drags win over tracking."""
         tracked = dict(self.arm_tracking)
-        if self._performance is not None:
+        if self._playing():
             tracked.update(self._perf_arms)
         self._tracked_now = {}
         out = {}
@@ -982,10 +991,10 @@ class Puppet(VGroup):
                 self._tracked_now[name] = (off, bend)
                 out[name] = self.to_scene(np.array([*(self.limbs[name].rest_joints[0] + off), 0.0]))
         out.update(self.limb_targets)
-        if self._performance is not None:
+        if self._playing():
             for name, p in self._perf_limbs.items():
                 out[name] = self.to_scene(p)
-        for name in set(self.limb_targets) | (set(self._perf_limbs) if self._performance else set()):
+        for name in set(self.limb_targets) | (set(self._perf_limbs) if self._playing() else set()):
             self._tracked_now.pop(name, None)
         return out
 
@@ -1149,7 +1158,7 @@ class Puppet(VGroup):
             for _, k in self.views.values():
                 (shown if k == chosen else hidden).add(k)
         swaps = dict(self.swaps)
-        if self._performance is not None:
+        if self._playing():
             swaps.update({k: v for k, v in self._perf_swaps.items()})
         for group, pick in swaps.items():
             if pick is None:
@@ -1409,6 +1418,7 @@ class Puppet(VGroup):
 
     def stop(self) -> "Puppet":
         self._performance = None
+        self._clip = None
         self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}
         return self.render()
 

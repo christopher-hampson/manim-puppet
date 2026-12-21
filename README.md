@@ -31,7 +31,7 @@ class Talk(Scene):
         self.wait(5)
 ```
 
-`puppet.perform(...)` runs on the puppet's own clock, so other animations can play alongside it. If you want the performance as an ordinary blocking animation, use `self.play(Perform(sam, lipsync=..., motion=...))`.
+`puppet.perform(...)` runs on the puppet's own clock, so other animations can play alongside it. If you want the performance as an ordinary blocking animation, use `self.play(Perform(sam, lipsync=..., motion=...))`. Both play a take the same way: with the puppet's strengths and limits, tracked arms, dragged limbs and triggers. `Perform` plays on top of a running `perform()` (say, background lip sync), and when it ends the puppet goes back to its own pose.
 
 ## Install
 

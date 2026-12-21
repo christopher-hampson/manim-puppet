@@ -105,6 +105,12 @@ class Perform(_PuppetAnimation):
 
     The run time defaults to the tracks' length. (For background playback
     while other animations run, use :meth:`Puppet.perform` instead.)
+
+    It plays a take exactly as :meth:`Puppet.perform` does: with the puppet's
+    strength and limits, tracked arms, dragged limbs and triggers. It plays on
+    top of a background ``perform()``, and on top of the puppet's own pose
+    (``SetPose``), which comes back when it ends. ``motion`` can be a list of
+    takes recorded separately.
     """
 
     def __init__(self, puppet: Puppet, lipsync: VisemeTrack | None = None,
@@ -112,23 +118,25 @@ class Perform(_PuppetAnimation):
         if isinstance(motion, (list, tuple)):
             motion = MotionTrack.layered(*motion)
         self.lipsync, self.motion = lipsync, motion
-        dur = max(lipsync.duration if lipsync else 0, motion.duration if motion else 0)
-        super().__init__(puppet, run_time=run_time or dur or 1.0, rate_func=linear, **kwargs)
+        self.duration = max(lipsync.duration if lipsync else 0, motion.duration if motion else 0)
+        super().__init__(puppet, run_time=run_time or self.duration or 1.0, rate_func=linear, **kwargs)
 
     def begin(self):
-        self.base = self.puppet.pose.copy()
+        from .puppet import _Performance
+        self.clip = _Performance(self.lipsync, self.motion, self.puppet.time, self.duration, False)
+        self.puppet._clip = self.clip
         super().begin()
 
     def apply(self, a):
-        t = a * self.run_time
-        pose = self.base.copy()
-        if self.motion is not None:
-            pose.update(self.motion.sample(t, only=Pose.numeric_fields()))
-        if self.lipsync is not None:
-            pose.viseme = self.lipsync.at(t)
-        self.puppet.pose = pose
+        # tracks play at their own speed; a longer run_time holds the last frame
+        t = min(a * self.run_time, self.duration)
+        self.clip.start = self.puppet.time - t
+        self.puppet._clip = self.clip
 
     def finish(self):
         super().finish()
-        self.puppet.pose = self.base
+        if self.puppet._clip is self.clip:
+            self.puppet._clip = None
+        if not self.puppet._playing():
+            self.puppet._perf_limbs, self.puppet._perf_swaps, self.puppet._perf_arms = {}, {}, {}
         self.puppet.render()

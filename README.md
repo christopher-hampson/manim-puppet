@@ -167,6 +167,7 @@ Mirror mode is on by default, as in Character Animator: when you move to your le
 uv sync --extra studio
 manim-puppet studio examples/assets/sam.pupp            # opens http://127.0.0.1:8765/
 manim-puppet studio My.pupp --video me.mp4               # perform from a clip and its sound
+manim-puppet studio My.pupp --body-camera 1              # a second webcam for the arms
 ```
 
 The studio is a local web page with a live puppet preview. It runs only on your computer: the server listens on 127.0.0.1 and nothing is uploaded. It covers the parts of Character Animator's Record workspace that get used most:
@@ -182,6 +183,8 @@ The studio is a local web page with a live puppet preview. It runs only on your 
 | Record arming (red dots) | Choose which of Face, Eyebrows, Eye Gaze, Blink, Mouth, Arms, Lip Sync, Dragger and Triggers go into a take |
 | Record button, countdown | **R** records after a 0, 3 or 5 second countdown; **Space** or **Esc** stops |
 | Takes in the Timeline | Takes list: play with sound (**Space** plays the selected take), rename, delete, and **{ }** to get the Manim code for a take |
+| Recording one behaviour at a time | **Over**: record a new layer over an existing take (see [Layered takes](#layered-takes)) |
+| Edit › Undo / Redo | **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z** or **Ctrl+Y**) |
 
 Each take goes into the bundle's `takes/` folder (the studio needs the folder form of a bundle, since it saves into it):
 
@@ -199,6 +202,8 @@ sam.perform(motion=sam.take("take-1"),
             lipsync=VisemeTrack.load(sam.bundle / "takes" / "take-1.visemes.json"))
 self.wait(4)
 ```
+
+**Undo and redo.** Recording, deleting and renaming takes, every setting and **Save settings to puppet** can be undone, and redone, for as long as the studio runs. A slider drag counts as one step. Nothing is deleted straight away: a deleted take moves into the session's undo folder (`~/.cache/manim-puppet/studio/<session>/`), and undo moves it back. These folders are kept for a week, then cleared when a studio starts.
 
 Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 
@@ -232,6 +237,33 @@ sam.perform(motion=MotionTrack.load("wave.motion.json"))
 ```
 
 For live use, pass channel values (from `mocap.ArmSolver`) straight to `sam.track_arms(values)`, and `sam.track_arms(None)` to let go.
+
+## Layered takes
+
+You don't have to perform everything at once. Record the face in one pass and the arms in another (or with two cameras at once), and nothing from one pass overwrites the other.
+
+**In the studio**, pick a take under **Over** next to the Record button, arm only what you want to add (say just **Arms**), and record. The take plays while you perform, without the channels you're recording. Its sound plays too, unless you're recording new lip sync; use headphones if the microphone is on. The result is saved as a new take that holds both passes, and the take you recorded over is left exactly as it was. The takes list shows what each take was recorded over.
+
+**Two cameras at once**: `--body-camera 1` (or `--body-video arms.mp4`) tracks the arms on a second camera while the first one tracks the face, for example one close up and one further back that sees your whole upper body. Both go into the same take.
+
+**From the command line**, record each pass to its own file and layer them:
+
+```bash
+manim-puppet record -o face.motion.json                    # face only
+manim-puppet record --arms-only -o arms.motion.json        # then just the arms
+manim-puppet layer face.motion.json arms.motion.json -o both.motion.json
+```
+
+**In a scene**, pass a list of takes, or add a take to one that's already playing:
+
+```python
+sam.perform(motion=[sam.take("face"), sam.take("arms")])   # played together
+sam.perform(motion=sam.take("face"))
+self.wait(2)
+sam.perform(motion=sam.take("wave"), layer=True)           # the face carries on
+```
+
+If two takes record the same channel, layering stops with an error naming the channels instead of letting one win. Drop them from one take with `take.without("head_x", "arm.")`, keep only some with `take.only(...)`, or pass `replace=True` (`--replace`) to let the later take win. After a shorter take ends, its values hold, except that tracked and dragged arms ease back to rest. `MotionTrack.layered(*takes, starts=[...])` also lets each take start at its own time.
 
 ## Pose controls
 

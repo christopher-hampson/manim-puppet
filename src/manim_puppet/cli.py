@@ -5,6 +5,8 @@
     manim-puppet record -o take1.json            # webcam 0
     manim-puppet record --video me.mp4 -o take1.json
     manim-puppet record --arms -o wave.motion.json   # face and arms
+    manim-puppet record --arms-only -o arms.motion.json  # a second pass: just the arms
+    manim-puppet layer face.motion.json arms.motion.json -o both.motion.json
     manim-puppet import Character.puppet                 # from Character Animator -> Character.pupp/
     manim-puppet pack Character.pupp                     # folder -> dist/Character.pupp (one file)
     manim-puppet unpack Downloads/Character.pupp         # one file -> ./Character.pupp/ (folder)
@@ -43,8 +45,23 @@ def _record(args):
     source = args.video if args.video else args.camera
     track = record(source, args.output, preview=not args.no_preview, mirror=not args.no_mirror,
                    calibrate=args.calibrate, duration=args.duration, smooth=args.smooth,
-                   arms=args.arms)
+                   arms=args.arms or args.arms_only, face=not args.arms_only)
     print(f"{track} -> {args.output}")
+
+
+def _layer(args):
+    from .tracks import MotionTrack
+
+    try:
+        track = MotionTrack.layered(*(MotionTrack.load(t) for t in args.takes), replace=args.replace)
+    except ValueError as exc:
+        raise SystemExit(f"manim-puppet: {exc} (or use --replace)")
+    track.meta["layers"] = [Path(t).name for t in args.takes]
+    out = Path(args.output)
+    if out.exists() and not args.overwrite:
+        raise SystemExit(f"manim-puppet: {out} exists; choose another name or pass --overwrite")
+    track.save(out)
+    print(f"{track} -> {out}")
 
 
 def _import(args):
@@ -93,8 +110,9 @@ def _studio(args):
     from .studio import Studio, serve
 
     camera = None if args.no_camera else (args.video or args.camera)
+    body = args.body_video or args.body_camera
     studio = Studio(args.puppet, camera=camera, microphone=not args.no_mic,
-                    takes=args.takes, size=args.size)
+                    takes=args.takes, size=args.size, body_camera=body)
     studio.start()
     try:
         serve(studio, port=args.port, open_browser=not args.no_browser)
@@ -129,7 +147,17 @@ def main(argv=None):
     p.add_argument("--duration", type=float, help="stop after N recorded seconds")
     p.add_argument("--smooth", type=float, default=0.06, help="smoothing window, seconds")
     p.add_argument("--arms", action="store_true", help="also track the arms (MediaPipe Pose)")
+    p.add_argument("--arms-only", action="store_true",
+                   help="track only the arms, to layer over a face take (see: layer)")
     p.set_defaults(fn=_record)
+
+    p = sub.add_parser("layer", help="combine takes recorded separately (say face, then arms) into one")
+    p.add_argument("takes", nargs="+", help="motion takes (.motion.json), bottom layer first")
+    p.add_argument("-o", "--output", required=True)
+    p.add_argument("--replace", action="store_true",
+                   help="where takes share a channel, let the later take win (default: refuse)")
+    p.add_argument("--overwrite", action="store_true", help="replace the output file if it exists")
+    p.set_defaults(fn=_layer)
 
     p = sub.add_parser("import", help="convert an Adobe Character Animator .puppet")
     p.add_argument("puppet", help=".puppet file")
@@ -162,6 +190,9 @@ def main(argv=None):
     p.add_argument("--camera", type=int, default=0, help="webcam index")
     p.add_argument("--video", help="use a video file (and its sound) instead of webcam and mic")
     p.add_argument("--no-camera", action="store_true")
+    p.add_argument("--body-camera", type=int,
+                   help="a second webcam for arm tracking, while the first tracks the face")
+    p.add_argument("--body-video", help="a video file for arm tracking (with --video for the face)")
     p.add_argument("--no-mic", action="store_true")
     p.add_argument("--takes", help="folder for takes (default: the bundle's takes/ folder)")
     p.add_argument("--port", type=int, default=8765)

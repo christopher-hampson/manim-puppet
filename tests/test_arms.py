@@ -168,7 +168,8 @@ def test_studio_saves_arm_channels(tmp_path):
     pytest.importorskip("PIL")
     from manim_puppet.studio import Studio
 
-    s = Studio(SAM, camera=None, microphone=False, takes=tmp_path, size=160)
+    s = Studio(SAM, camera=None, microphone=False, takes=tmp_path, size=160,
+               history_cache=tmp_path / "undo")
     try:
         rows = [{"t": 0.1 * i, "head_turn": 0.0, "arm.screen_left.x": -0.5,
                  "arm.screen_left.on": 1.0} for i in range(5)]

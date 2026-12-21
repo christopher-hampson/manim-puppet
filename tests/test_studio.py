@@ -16,7 +16,8 @@ SAM = Path(__file__).parent.parent / "examples" / "assets" / "sam.pupp"
 
 @pytest.fixture(scope="module")
 def studio(tmp_path_factory):
-    s = Studio(SAM, camera=None, microphone=False, takes=tmp_path_factory.mktemp("takes"), size=320)
+    s = Studio(SAM, camera=None, microphone=False, takes=tmp_path_factory.mktemp("takes"), size=320,
+               history_cache=tmp_path_factory.mktemp("undo"))
     s.start()
     yield s
     s.close()

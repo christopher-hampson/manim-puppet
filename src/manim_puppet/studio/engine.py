@@ -7,7 +7,11 @@ Threads:
   live viseme guess for the preview;
 * render: poses the puppet from the live inputs (or a take being played),
   draws it with Manim's Cairo camera and publishes a JPEG;
+* body camera (optional): a second camera that tracks only the arms;
 * sampler: while recording, stores every armed input 30 times a second.
+
+Changes to takes, settings and the puppet file go through
+:class:`~manim_puppet.studio.history.History`, so they can be undone.
 
 Only the render thread touches the :class:`~manim_puppet.Puppet`; everything
 else sends it commands through :meth:`Studio.call`.
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import math
 import queue
 import re
@@ -34,6 +39,7 @@ from ..lipsync import SR, classify, features, lipsync
 from ..naming import norm
 from ..puppet import Puppet
 from ..tracks import MotionTrack, Pose, VisemeTrack
+from .history import History, restore_bytes
 
 FACE = ("head_x", "head_y", "head_tilt", "head_turn", "head_nod", "head_scale")
 BROWS = ("brow_left", "brow_right", "brow_angle_left", "brow_angle_right")
@@ -42,6 +48,9 @@ BLINK = ("blink_left", "blink_right")
 MOUTH = ("mouth_open", "smile")
 RECORD_RATE = 30.0
 PREVIEW_FPS = 24.0
+# channels each record-arming chip covers (for recording a layer over a take)
+ARMED_CHANNELS = {"face": FACE, "eyebrows": BROWS, "gaze": GAZE, "blink": BLINK, "mouth": MOUTH,
+                  "arms": ("arm.",), "dragger": ("limb.",), "triggers": ("swap.",)}
 TRIGGER_KEYS = "1234567890qwetyuioasdfghjklzxcvbnm"  # not R (record) or P (rest pose)
 
 DEFAULT_SETTINGS = {
@@ -253,10 +262,17 @@ class Studio:
         ``takes`` next to an older puppet file).
     size
         Pixel size of the (square) puppet preview.
+    body_camera
+        A second webcam index or video file used only for arm tracking (say,
+        one further back that sees your whole upper body), while ``camera``
+        tracks the face. Both are recorded into the same take.
+    history_cache
+        Folder for this session's undo data (default: in the user cache).
     """
 
     def __init__(self, puppet, *, camera=0, microphone: bool = True, takes=None,
-                 size: int = 720, start_camera: bool = True):
+                 size: int = 720, start_camera: bool = True, body_camera=None,
+                 history_cache=None):
         self.puppet_path = Path(puppet).resolve()
         self.bundle_dir = None
         if self.puppet_path.suffix.lower() == bundle.SUFFIX or self.puppet_path.is_dir():
@@ -273,8 +289,12 @@ class Studio:
         self.takes_dir.mkdir(parents=True, exist_ok=True)
         self.size = size
         self.camera_source = camera
+        self.body_source = body_camera
         self.want_mic = microphone
         self.settings = deepcopy(DEFAULT_SETTINGS)
+        if body_camera is not None:
+            self.settings["arms"]["enabled"] = True
+        self.history = History(cache=history_cache)
 
         self._lock = threading.RLock()
         self._cmds: queue.Queue = queue.Queue()
@@ -294,6 +314,10 @@ class Studio:
         self.camera_error = ""
         self.camera_jpeg: bytes | None = None
         self.camera_seq = 0
+        self.body_on = False
+        self.body_error = ""
+        self.body_jpeg: bytes | None = None
+        self.body_seq = 0
         self.mic_on = False
         self.mic_error = ""
         self.mic_name = ""
@@ -312,6 +336,10 @@ class Studio:
         self._live_visemes: list = []
         self.playing: dict | None = None
         self.last_take: str | None = None
+        #: take to record a new layer over (``None``: record a fresh take)
+        self.layer_base: str | None = None
+        self._layering: dict | None = None    # while recording over a take
+        self.takes_version = 0                 # bumps when the takes list changes
 
         # puppet + renderer (built on the render thread's first loop)
         self.puppet_jpeg: bytes | None = None
@@ -335,6 +363,8 @@ class Studio:
             raise RuntimeError(self.puppet_error)
         if self.camera_source is not None and self._start_camera:
             self.set_camera(True)
+        if self.body_source is not None and self._start_camera:
+            self.set_body_camera(True)
         if self.want_mic:
             self.set_mic(True)
         t = threading.Thread(target=self._sample_loop, daemon=True, name="sampler")
@@ -345,9 +375,10 @@ class Studio:
     def close(self):
         self._stop.set()
         self.set_camera(False)
+        self.set_body_camera(False)
         self.set_mic(False)
         for t in threading.enumerate():
-            if t.name in ("camera", "render", "sampler", "visemes") and t is not threading.current_thread():
+            if t.name in ("camera", "body-camera", "render", "sampler", "visemes") and t is not threading.current_thread():
                 t.join(timeout=3)
 
     def log(self, text, level="info"):
@@ -383,7 +414,7 @@ class Studio:
         try:
             import cv2
 
-            from ..mocap import ArmSolver, FaceSolver, FaceTracker, PoseTracker, draw_arms
+            from ..mocap import ArmSolver, FaceSolver, FaceTracker, draw_arms
             cam = CameraInput(self.camera_source)
             tracker = FaceTracker()
             body = None
@@ -394,7 +425,8 @@ class Studio:
             self.log(f"Camera: {self.camera_error}", "error")
             return
         self._solver = FaceSolver(mirror=self.settings["mirror"])
-        self._arm_solver = ArmSolver(mirror=self.settings["mirror"])
+        if self._arm_solver is None:
+            self._arm_solver = ArmSolver(mirror=self.settings["mirror"])
         self.set_rest_pose(1.0)
         self.log(f"Camera on ({'video ' + Path(str(self.camera_source)).name if cam.is_file else 'webcam'})")
         t0 = time.monotonic()
@@ -426,31 +458,8 @@ class Studio:
                     with self._lock:
                         self.face_found = False
                 pose_lms = None
-                if self.settings["arms"]["enabled"]:
-                    if body is None:
-                        try:
-                            body = PoseTracker()
-                            self.log("Arm tracking on")
-                        except Exception as exc:  # pragma: no cover - model download, extras
-                            self.settings["arms"]["enabled"] = False
-                            self.log(f"Arm tracking: {exc}", "error")
-                if body is not None and self.settings["arms"]["enabled"]:
-                    pose_lms = body.detect(frame, now - t0)
-                    self._arm_solver.mirror = self.settings["mirror"]
-                    vals = self._arm_solver.solve(
-                        ArmSolver.measure(pose_lms, frame.shape[1], frame.shape[0]) if pose_lms else [])
-                    a = 1.0 - 0.9 * float(self.settings["arms"]["smoothing"])
-                    for k, v in vals.items():
-                        if k.endswith(".on") or k not in arm_smooth:
-                            arm_smooth[k] = v
-                        else:
-                            arm_smooth[k] += a * (v - arm_smooth[k])
-                    with self._lock:
-                        self.arms_raw = dict(arm_smooth)
-                        self.arms_found = any(v >= 0.5 for k, v in arm_smooth.items() if k.endswith(".on"))
-                elif self.arms_found:
-                    with self._lock:
-                        self.arms_found = False
+                if self.body_source is None:  # no second camera: arms from this one
+                    body, pose_lms = self._track_arms(body, frame, now - t0, arm_smooth)
                 shown = cv2.flip(frame, 1) if self.settings["mirror"] else frame
                 if found:
                     lms = found[0]
@@ -474,9 +483,96 @@ class Studio:
                 body.close()
             with self._lock:
                 self.face_found = False
-                self.arms_found = False
+                if self.body_source is None:
+                    self.arms_found = False
                 self.camera_jpeg = None
             self.log("Camera off")
+
+    def _track_arms(self, body, frame, t, arm_smooth: dict):
+        """Arm tracking on one frame (either camera). Returns ``(tracker, landmarks)``."""
+        from ..mocap import ArmSolver, PoseTracker
+
+        if not self.settings["arms"]["enabled"]:
+            if self.arms_found:
+                with self._lock:
+                    self.arms_found = False
+            return body, None
+        if body is None:
+            try:
+                body = PoseTracker()
+                self.log("Arm tracking on")
+            except Exception as exc:  # pragma: no cover - model download, extras
+                self.settings["arms"]["enabled"] = False
+                self.log(f"Arm tracking: {exc}", "error")
+                return None, None
+        if self._arm_solver is None:
+            self._arm_solver = ArmSolver(mirror=self.settings["mirror"])
+        pose_lms = body.detect(frame, t)
+        self._arm_solver.mirror = self.settings["mirror"]
+        vals = self._arm_solver.solve(
+            ArmSolver.measure(pose_lms, frame.shape[1], frame.shape[0]) if pose_lms else [])
+        a = 1.0 - 0.9 * float(self.settings["arms"]["smoothing"])
+        for k, v in vals.items():
+            if k.endswith(".on") or k not in arm_smooth:
+                arm_smooth[k] = v
+            else:
+                arm_smooth[k] += a * (v - arm_smooth[k])
+        with self._lock:
+            self.arms_raw = dict(arm_smooth)
+            self.arms_found = any(v >= 0.5 for k, v in arm_smooth.items() if k.endswith(".on"))
+        return body, pose_lms
+
+    # ------------------------------------------------------------ body camera
+    def set_body_camera(self, on: bool):
+        if on and not self.body_on:
+            if self.body_source is None:
+                self.body_error = "no body camera"
+                return
+            self.body_on, self.body_error = True, ""
+            threading.Thread(target=self._body_loop, daemon=True, name="body-camera").start()
+        elif not on:
+            self.body_on = False
+
+    def _body_loop(self):
+        try:
+            import cv2
+
+            from ..mocap import draw_arms
+            cam = CameraInput(self.body_source)
+        except Exception as exc:
+            self.body_on = False
+            self.body_error = (f"{exc}. Install the camera extras: uv sync --extra studio"
+                               if isinstance(exc, ImportError) else str(exc))
+            self.log(f"Body camera: {self.body_error}", "error")
+            return
+        self.log(f"Body camera on ({'video ' + Path(str(self.body_source)).name if cam.is_file else 'webcam'})")
+        body, t0, arm_smooth = None, time.monotonic(), {}
+        try:
+            while self.body_on and not self._stop.is_set():
+                frame = cam.read()
+                if frame is None:
+                    time.sleep(0.05)
+                    continue
+                body, pose_lms = self._track_arms(body, frame, time.monotonic() - t0, arm_smooth)
+                shown = cv2.flip(frame, 1) if self.settings["mirror"] else frame
+                if pose_lms:
+                    draw_arms(shown, pose_lms, self.settings["mirror"])
+                scale = 320 / max(shown.shape[1], 1)
+                small = cv2.resize(shown, (320, int(shown.shape[0] * scale)))
+                ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                if ok:
+                    with self.frame_cond:
+                        self.body_jpeg = buf.tobytes()
+                        self.body_seq += 1
+                        self.frame_cond.notify_all()
+        finally:
+            cam.close()
+            if body is not None:
+                body.close()
+            with self._lock:
+                self.arms_found = False
+                self.body_jpeg = None
+            self.log("Body camera off")
 
     # ------------------------------------------------------------ audio
     def set_mic(self, on: bool):
@@ -525,8 +621,8 @@ class Studio:
                 self._live_visemes.append((time.monotonic() - self.rec_start, v))
 
     # ------------------------------------------------------------ controls
-    def set_setting(self, path: str, value):
-        """``set_setting("face.head_turn", 0.5)``."""
+    def set_setting(self, path: str, value, *, undoable: bool = True):
+        """``set_setting("face.head_turn", 0.5)``. Undoable; a slider drag is one step."""
         node = self.settings
         keys = path.split(".")
         for k in keys[:-1]:
@@ -534,8 +630,38 @@ class Studio:
         if keys[-1] not in node:
             raise KeyError(path)
         old = node[keys[-1]]
-        node[keys[-1]] = type(old)(value) if not isinstance(old, bool) else bool(value)
+        new = type(old)(value) if not isinstance(old, bool) else bool(value)
+        if new == old:
+            return
+        node[keys[-1]] = new
         self.call(self._apply_settings)
+        if undoable:
+            self.history.push(f"change {path}",
+                              lambda: self.set_setting(path, old, undoable=False),
+                              lambda: self.set_setting(path, new, undoable=False), key=path)
+
+    # ------------------------------------------------------------ undo / redo
+    def undo(self) -> str | None:
+        """Undo the last change to takes, settings or the puppet file."""
+        self._check_idle("undo")
+        label = self.history.undo()
+        self.log(f"Undid: {label}" if label else "Nothing to undo")
+        return label
+
+    def redo(self) -> str | None:
+        self._check_idle("redo")
+        label = self.history.redo()
+        self.log(f"Redid: {label}" if label else "Nothing to redo")
+        return label
+
+    def _check_idle(self, what):
+        if self.state in ("countdown", "recording"):
+            raise ValueError(f"stop recording before you {what}")
+        if self.state == "playing":
+            self.stop()
+
+    def _takes_changed(self):
+        self.takes_version += 1
 
     def trigger(self, swap_set: str, option: int | None):
         """Show option ``option`` of a swap set (``None``: its default)."""
@@ -579,13 +705,46 @@ class Studio:
         else:
             self._begin_recording()
 
+    def set_layer_base(self, stem: str | None):
+        """Record the next takes as a layer over this take (``None``: fresh takes).
+
+        The base take plays while you record, without the channels that are
+        armed; the result is saved as a new take with both, and the base take
+        is left as it was."""
+        if stem:
+            self.take_files(stem)  # KeyError if missing
+        self.layer_base = _safe_stem(stem) if stem else None
+
+    def armed_channels(self, track: MotionTrack) -> list[str]:
+        """The channels of ``track`` that the armed behaviours would record."""
+        names = [n for g, on in self.settings["arm"].items() if on for n in ARMED_CHANNELS.get(g, ())]
+        return track._match(names) if names else []
+
     def _begin_recording(self):
         self._rows = []
         self._live_visemes = []
         self._audio_rec = [] if self.mic_on else None
+        self._layering = None
+        if self.layer_base:
+            try:
+                files = self.take_files(self.layer_base)
+            except KeyError:
+                self.layer_base = None
+                self.log("The take to layer over is gone; recording a fresh take", "error")
+            else:
+                base = MotionTrack.load(files["motion"])
+                under = base.without(*self.armed_channels(base))
+                new_lips = self.settings["arm"]["lipsync"] and self.mic_on
+                vis = VisemeTrack.load(files["visemes"]) if files.get("visemes") and not new_lips else None
+                self._layering = {"base": self.layer_base, "motion": base, "visemes": vis,
+                                  "audio": files.get("audio") if not new_lips else None}
+
+                def run(p: Puppet):
+                    p.perform(lipsync=vis, motion=under)
+                self.call(run)
         self.rec_start = time.monotonic()
         self.state = "recording"
-        self.log("Recording")
+        self.log("Recording" + (f" over {self._take_name(self.layer_base)}" if self._layering else ""))
 
     def stop(self):
         if self.state == "countdown":
@@ -594,7 +753,10 @@ class Studio:
             self.state = "live"
             audio, self._audio_rec = self._audio_rec, None
             rows, self._rows = self._rows, []
-            threading.Thread(target=self._save_take, args=(rows, audio, list(self._live_visemes)),
+            layering, self._layering = self._layering, None
+            if layering:
+                self.call(lambda p: p.stop())
+            threading.Thread(target=self._save_take, args=(rows, audio, list(self._live_visemes), layering),
                              daemon=True).start()
         elif self.state == "playing":
             self.call(lambda p: (p.stop(), None))
@@ -650,7 +812,7 @@ class Studio:
                 row["triggers"] = trig
             self._rows.append(row)
 
-    def _save_take(self, rows, audio, live_visemes):
+    def _save_take(self, rows, audio, live_visemes, layering=None):
         try:
             name = self._new_take_name()
             stem = _safe_stem(name)
@@ -693,6 +855,20 @@ class Studio:
                     "settings": deepcopy(self.settings),
                     "swap_options": self.puppet_info.get("swap_sets", {}), "source": "manim-puppet studio"}
             track = MotionTrack(times, chans, meta)
+            if layering:
+                # the base keeps every channel this pass did not record; the base file is untouched
+                base = layering["motion"]
+                track = MotionTrack.layered(base.without(*track.channels), track)
+                meta["layers"] = [{"take": layering["base"], "name": self._take_name(layering["base"]),
+                                   "kept": sorted(base.without(*chans).channels)},
+                                  {"recorded": sorted(chans)}]
+                track.meta = meta
+                if layering["audio"] or layering["visemes"]:
+                    audio, live_visemes = None, None
+                    if layering["audio"]:
+                        shutil.copy2(layering["audio"], self.takes_dir / f"{stem}.wav")
+                    if layering["visemes"] is not None:
+                        layering["visemes"].save(self.takes_dir / f"{stem}.visemes.json")
             track.save(self.takes_dir / f"{stem}.motion.json")
             if audio:
                 x = np.concatenate(audio)
@@ -707,14 +883,32 @@ class Studio:
                 VisemeTrack(live_visemes, duration=float(times[-1])).save(
                     self.takes_dir / f"{stem}.visemes.json")
             self.last_take = stem
-            self.log(f"Saved {name} ({times[-1]:.1f} s)")
+            self._takes_changed()
+            done = [f for f in self.take_files(stem).values()]
+            moved: list = []
+            self.history.push(f"record {name}",
+                              lambda: (moved.__setitem__(slice(None), self.history.stash(done)),
+                                       self._takes_changed()),
+                              lambda: (self.history.unstash(moved), self._takes_changed()))
+            self.log(f"Saved {name} ({track.duration:.1f} s)"
+                     + (f", layered over {self._take_name(layering['base'])}" if layering else ""))
         except Exception as exc:  # pragma: no cover - reported in the UI
             self.log(f"Could not save the take: {exc}", "error")
 
     def _new_take_name(self):
-        nums = [int(m.group(1)) for f in self.takes_dir.glob("take-*.motion.json")
+        # takes in the undo folder keep their numbers, so undo and redo never collide
+        files = list(self.takes_dir.glob("take-*.motion.json"))
+        if self.history.folder.is_dir():
+            files += list(self.history.folder.rglob("take-*.motion.json"))
+        nums = [int(m.group(1)) for f in files
                 if (m := re.match(r"take-(\d+)\.motion\.json$", f.name))]
         return f"Take {max(nums, default=0) + 1}"
+
+    def _take_name(self, stem: str) -> str:
+        try:
+            return json.loads(self.take_files(stem)["motion"].read_text()).get("meta", {}).get("name", stem)
+        except (KeyError, OSError, ValueError):
+            return stem
 
     # ------------------------------------------------------------ takes
     def take_files(self, stem: str) -> dict:
@@ -744,6 +938,8 @@ class Studio:
                 kinds.append("face")
             if any(c in chans for c in BROWS + GAZE + BLINK):
                 kinds.append("eyes")
+            if any(c.startswith("arm.") for c in chans):
+                kinds.append("arms")
             if any(c.startswith("limb.") for c in chans):
                 kinds.append("dragger")
             if any(c.startswith("swap.") for c in chans):
@@ -755,19 +951,44 @@ class Studio:
             out.append({"id": stem, "name": meta.get("name", stem),
                         "duration": float(frames[-1][0]) if frames else 0.0,
                         "recorded": meta.get("recorded", ""), "kinds": kinds,
-                        "audio": "audio" in files})
+                        "audio": "audio" in files,
+                        "layered_over": next((l.get("name") for l in meta.get("layers", [])
+                                              if isinstance(l, dict) and "take" in l), None)})
         return out
 
     def delete_take(self, stem: str):
-        for f in self.take_files(stem).values():
-            f.unlink(missing_ok=True)
-        self.log(f"Deleted {stem}")
+        """Delete a take (undoable: its files move to the session's undo folder)."""
+        if self.playing and self.playing["name"] == _safe_stem(stem):
+            self.stop()
+        files = list(self.take_files(stem).values())
+        name = self._take_name(stem)
+        moved = self.history.stash(files)
+        if self.layer_base == _safe_stem(stem):
+            self.layer_base = None
+        self._takes_changed()
 
-    def rename_take(self, stem: str, name: str):
+        def redo():
+            moved[:] = self.history.stash([orig for orig, _ in moved])
+            self._takes_changed()
+
+        self.history.push(f"delete {name}", lambda: (self.history.unstash(moved), self._takes_changed()),
+                          redo)
+        self.log(f"Deleted {name} (Ctrl+Z to undo)")
+
+    def rename_take(self, stem: str, name: str, *, undoable: bool = True):
         f = self.take_files(stem)["motion"]
         d = json.loads(f.read_text())
-        d.setdefault("meta", {})["name"] = name.strip()[:80] or stem
+        old = d.get("meta", {}).get("name", stem)
+        new = name.strip()[:80] or stem
+        if new == old:
+            return
+        d.setdefault("meta", {})["name"] = new
         f.write_text(json.dumps(d))
+        self._takes_changed()
+        if undoable:
+            self.history.push(f"rename {old} to {new}",
+                              lambda: self.rename_take(stem, old, undoable=False),
+                              lambda: self.rename_take(stem, new, undoable=False))
 
     def take_code(self, stem: str) -> str:
         files = self.take_files(stem)
@@ -820,6 +1041,7 @@ class Studio:
         if self.settings_path.suffix.lower() != ".toml":
             raise ValueError("the puppet is an .svg: make it a .pupp bundle to save settings")
         s = self.settings
+        before = self.history.snapshot(self.settings_path)
         update_toml_tables(self.settings_path, {
             "strength": self._strength_table(),
             "limits": {k: float(v) for k, v in s["limits"].items()},
@@ -830,8 +1052,12 @@ class Studio:
                         "rate": float(s["breathe"]["rate"])},
             "body": {k: round(float(v), 4) for k, v in s["body"].items()},
         })
-        self.log(f"Saved settings to {self.settings_path.name}")
-        return self.settings_path
+        after = self.history.snapshot(self.settings_path)
+        path = self.settings_path
+        self.history.push(f"save settings to {path.name}", lambda: restore_bytes(path, before),
+                          lambda: restore_bytes(path, after))
+        self.log(f"Saved settings to {path.name}")
+        return path
 
     def _ranges_extra(self):
         return {k: v for k, v in self._config.get("ranges", {}).items()
@@ -945,18 +1171,24 @@ class Studio:
             face = dict(self.face_raw) if self.face_found else {}
             drags = dict(self.drags)
             trig = dict(self.triggers)
+        # recording over a take: show only what this pass records, the take plays the rest
+        armed = s["arm"] if self._layering else None
+        use = lambda g: armed is None or armed[g]
         pose = Pose()
         vals = {}
         if face:
             if s["face"]["enabled"]:
-                vals.update({k: face[k] for k in FACE + BROWS if k in face})
-            if s["gaze"]["enabled"]:
+                vals.update({k: face[k] for k in FACE if k in face and use("face")})
+                vals.update({k: face[k] for k in BROWS if k in face and use("eyebrows")})
+            if s["gaze"]["enabled"] and use("gaze"):
                 vals.update({k: face[k] for k in GAZE if k in face})
-            if s["blink"]["camera"]:
+            if s["blink"]["camera"] and use("blink"):
                 vals.update({k: face[k] for k in BLINK if k in face})
-            vals.update({k: face[k] for k in MOUTH if k in face})
+            if use("mouth"):
+                vals.update({k: face[k] for k in MOUTH if k in face})
         pose.update(p.strengthen(vals))
-        talking = self.mic_on and s["lipsync"]["enabled"] and self.live_viseme != "Neutral"
+        talking = (self.mic_on and s["lipsync"]["enabled"] and self.live_viseme != "Neutral"
+                   and use("lipsync"))
         pose.viseme = self.live_viseme if talking else (
             None if face else ("Neutral" if self.mic_on else None))
         p.pose = pose
@@ -978,7 +1210,7 @@ class Studio:
             targets[limb] = p.to_scene(pt)
         p.limb_targets = targets
         with self._lock:
-            arms = dict(self.arms_raw) if self.arms_found and s["arms"]["enabled"] else None
+            arms = dict(self.arms_raw) if self.arms_found and s["arms"]["enabled"] and use("arms") else None
         p.track_arms(arms)
         for n, key in p.swap_sets.items():
             i = trig.get(n)
@@ -1022,6 +1254,13 @@ class Studio:
             "countdown": max(0.0, self.countdown_end - now) if self.state == "countdown" else 0,
             "recording_time": rec_t,
             "playing": play,
+            "body_camera": {"present": self.body_source is not None, "on": self.body_on,
+                            "error": self.body_error},
+            "history": self.history.labels(),
+            "layer_base": self.layer_base,
+            "layering": ({"base": self._layering["base"], "audio": bool(self._layering["audio"])}
+                         if self._layering else None),
+            "takes_version": self.takes_version,
             "camera": {"on": self.camera_on, "error": self.camera_error,
                        "face": self.face_found, "arms": self.arms_found,
                        "calibrating": now < self.calibrating_until,

@@ -316,7 +316,7 @@ def _draw(frame, landmarks, values, recording, calibrating, n_frames):
 def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
            calibrate: float = 1.0, duration: float | None = None, smooth: float = 0.06,
            gains: dict | None = None, autostart: bool | None = None,
-           arms: bool = False) -> MotionTrack:
+           arms: bool = False, face: bool = True) -> MotionTrack:
     """Record a face performance, and optionally the arms.
 
     Parameters
@@ -339,7 +339,13 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
     arms
         Also track the arms (MediaPipe Pose Landmarker) into the
         ``arm.*`` channels described above.
+    face
+        Record the face. ``face=False, arms=True`` records an arms-only take,
+        to layer over a face take recorded before (see
+        :meth:`~manim_puppet.MotionTrack.layered`).
     """
+    if not (face or arms):
+        raise ValueError("nothing to record: pass face=True and/or arms=True")
     import cv2
 
     is_file = not isinstance(source, int)
@@ -349,11 +355,13 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     if autostart is None:
         autostart = is_file or not preview
-    tracker = FaceTracker()
+    tracker = FaceTracker() if face else None
     solver = FaceSolver(mirror=mirror, gains=gains)
     body = PoseTracker() if arms else None
     arm_solver = ArmSolver(mirror=mirror)
-    channels = CHANNELS + (ARM_CHANNELS if arms else ())
+    face_chans = CHANNELS if face else ()
+    channels = face_chans + (ARM_CHANNELS if arms else ())
+    nf = len(face_chans)
     times, rows = [], []
     last_arms = {k: 0.0 for k in ARM_CHANNELS}
     recording = False
@@ -368,7 +376,7 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                 break
             t = frame_i / fps if is_file else time.monotonic() - t0
             frame_i += 1
-            found = tracker.detect(frame, t)
+            found = tracker.detect(frame, t) if tracker else None
             pose_lms = body.detect(frame, t) if body else None
             if body:
                 arm_vals = arm_solver.solve(
@@ -389,16 +397,16 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                     values = solver.solve(m)
                     if recording:
                         times.append(t - rec_start)
-                        rows.append([values[k] for k in CHANNELS] + [last_arms[k] for k in channels[len(CHANNELS):]])
+                        rows.append([values[k] for k in face_chans] + [last_arms[k] for k in channels[nf:]])
             elif body and pose_lms or recording and rows:
                 # no face (lost, or too small to track): hold the last face values, or
                 # neutral ones, so an arms-only take still records
                 if autostart and not recording and rec_start is None and not calibrating:
                     recording, rec_start = True, t
                 if recording:
-                    face = rows[-1][:len(CHANNELS)] if rows else [getattr(Pose(), k) for k in CHANNELS]
+                    held = rows[-1][:nf] if rows else [getattr(Pose(), k) for k in face_chans]
                     times.append(t - rec_start)
-                    rows.append(face + [last_arms[k] for k in channels[len(CHANNELS):]])
+                    rows.append(held + [last_arms[k] for k in channels[nf:]])
             if preview:
                 shown = cv2.flip(frame, 1) if mirror else frame
                 if found:
@@ -428,7 +436,8 @@ def record(source=0, output=None, *, preview: bool = True, mirror: bool = True,
                 break
     finally:
         cap.release()
-        tracker.close()
+        if tracker:
+            tracker.close()
         if body:
             body.close()
         if preview:

@@ -109,6 +109,8 @@ class Perform(_PuppetAnimation):
 
     def __init__(self, puppet: Puppet, lipsync: VisemeTrack | None = None,
                  motion: MotionTrack | None = None, run_time: float | None = None, **kwargs):
+        if isinstance(motion, (list, tuple)):
+            motion = MotionTrack.layered(*motion)
         self.lipsync, self.motion = lipsync, motion
         dur = max(lipsync.duration if lipsync else 0, motion.duration if motion else 0)
         super().__init__(puppet, run_time=run_time or dur or 1.0, rate_func=linear, **kwargs)

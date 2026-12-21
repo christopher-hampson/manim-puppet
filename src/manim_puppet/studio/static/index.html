@@ -12,6 +12,8 @@
   <div class="puppet-name" id="puppetName">…</div>
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Live</span></div>
   <div class="spacer"></div>
+  <button id="undoBtn" class="ghost" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+  <button id="redoBtn" class="ghost" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
   <button id="saveSettings" title="Write the Properties below into the puppet's .toml file">Save settings to puppet</button>
   <button id="helpBtn" class="ghost" title="Keyboard shortcuts">?</button>
 </header>
@@ -33,6 +35,9 @@
           <option value="0">Off</option><option value="3">3 s</option><option value="5">5 s</option>
         </select>
       </label>
+      <label class="small" title="Record only the armed behaviours while this take plays; both are saved together as a new take, and this take is left as it is">Over
+        <select id="layerSel"><option value="">New take</option></select>
+      </label>
       <div class="arm" id="armChips" title="Behaviours recorded into the take"></div>
     </div>
   </section>
@@ -44,6 +49,10 @@
         <img id="cameraImg" src="/stream/camera" alt="camera">
         <div class="camera-msg" id="cameraMsg">Camera off</div>
         <div class="face-flag" id="faceFlag"></div>
+      </div>
+      <div class="camera body-cam" id="bodyCam" hidden>
+        <img id="bodyImg" src="/stream/body" alt="body camera">
+        <div class="face-flag" id="bodyFlag"></div>
       </div>
       <div class="row buttons">
         <button id="camBtn" class="toggle">Camera</button>
@@ -90,6 +99,7 @@
     <tr><td><kbd>R</kbd></td><td>Record (with countdown)</td></tr>
     <tr><td><kbd>Space</kbd> / <kbd>Esc</kbd></td><td>Stop recording or playback; Space plays the selected take</td></tr>
     <tr><td><kbd>P</kbd></td><td>Set rest pose</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo / redo: deleted and recorded takes, renames, settings, Save settings to puppet</td></tr>
     <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>Q</kbd>…</td><td>Triggers (see the Triggers panel)</td></tr>
     <tr><td>Drag a hand</td><td>Dragger: moves the arm with IK. Double-click a held hand to let go.</td></tr>
   </table>

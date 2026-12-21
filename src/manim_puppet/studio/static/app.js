@@ -210,8 +210,17 @@ function syncTriggers() {
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 // ---------------------------------------------------------------- takes
+function fillLayerSelect() {
+  const sel = $("layerSel");
+  const want = (S && S.layer_base) || "";
+  sel.innerHTML = '<option value="">New take</option>' +
+    takes.slice().reverse().map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+  sel.value = want;
+}
+
 async function loadTakes() {
   takes = await (await fetch("/api/takes")).json();
+  fillLayerSelect();
   const list = $("takeList");
   list.innerHTML = "";
   if (!takes.length) {
@@ -226,14 +235,15 @@ async function loadTakes() {
       <button class="play" title="Play">▶</button>
       <div><span class="name" contenteditable="true" spellcheck="false">${escapeHtml(t.name)}</span>
         <div class="meta">${escapeHtml(t.recorded)}${t.audio ? " · audio" : ""}</div></div>
-      <div class="meta">${t.duration.toFixed(1)} s</div>
+      <div class="meta">${t.duration.toFixed(1)} s${t.layered_over ? `<br>over ${escapeHtml(t.layered_over)}` : ""}</div>
       <div class="kinds">${t.kinds.map((k) => `<span>${k}</span>`).join("")}</div>
       <div><button class="code" title="Manim code">{ }</button> <button class="del" title="Delete">✕</button></div>`;
     row.onclick = () => { selectedTake = t.id; document.querySelectorAll(".take").forEach((r) => r.classList.toggle("selected", r === row)); };
     row.querySelector(".play").onclick = (e) => { e.stopPropagation(); playTake(t); };
     row.querySelector(".del").onclick = async (e) => {
       e.stopPropagation();
-      if (confirm(`Delete ${t.name}?`)) { await cmd("delete_take", {take: t.id}); loadTakes(); }
+      await cmd("delete_take", {take: t.id});   // undoable: Ctrl+Z brings it back
+      loadTakes();
     };
     row.querySelector(".code").onclick = async (e) => {
       e.stopPropagation();
@@ -337,6 +347,8 @@ overlay.addEventListener("dblclick", (ev) => {
 
 // ---------------------------------------------------------------- status
 let lastTake = null;
+let takesVersion = null;
+let layerAudio = null;   // the base take's sound while recording over it
 function render() {
   if (!S) return;
   $("puppetName").textContent = (S.puppet && S.puppet.name) || "";
@@ -370,6 +382,31 @@ function render() {
   $("meterGate").style.left = pct(S.settings.lipsync.gate_db) + "%";
   $("viseme").textContent = mic.on ? mic.viseme : "—";
 
+  const h = S.history || {};
+  $("undoBtn").disabled = !h.undo;
+  $("redoBtn").disabled = !h.redo;
+  $("undoBtn").title = h.undo ? `Undo ${h.undo} (Ctrl+Z)` : "Nothing to undo";
+  $("redoBtn").title = h.redo ? `Redo ${h.redo} (Ctrl+Shift+Z)` : "Nothing to redo";
+  const sel = $("layerSel");
+  if (document.activeElement !== sel && sel.value !== (S.layer_base || "")) sel.value = S.layer_base || "";
+  sel.disabled = S.state === "recording" || S.state === "countdown";
+
+  const bc = S.body_camera || {};
+  $("bodyCam").hidden = !bc.present;
+  if (bc.present) {
+    $("bodyImg").style.visibility = bc.on ? "visible" : "hidden";
+    const bf = $("bodyFlag");
+    bf.textContent = bc.error ? bc.error : !bc.on ? "Body camera off" : (cam.arms ? "Arms tracked" : "No arms");
+    bf.style.color = cam.arms ? "#39c27a" : "#ff9a9a";
+  }
+
+  // recording over a take: play its sound too (use headphones if the mic is recording)
+  if (S.state === "recording" && S.layering && S.layering.audio && !layerAudio) {
+    layerAudio = new Audio(`/takes/${S.layering.base}.wav`);
+    layerAudio.play().catch(() => toast("click the page to allow audio"));
+  }
+  if (S.state !== "recording" && layerAudio) { layerAudio.pause(); layerAudio = null; }
+
   const prog = $("progressFill");
   if (S.state === "playing" && S.playing) {
     prog.style.width = Math.min(100, (S.playing.position / Math.max(S.playing.duration, 0.01)) * 100) + "%";
@@ -383,7 +420,8 @@ function render() {
   for (const m of S.messages) {
     if (m.t > (render.seen || 0)) { toast(m.text, m.level === "error"); render.seen = m.t; }
   }
-  if (S.last_take !== lastTake) { lastTake = S.last_take; if (lastTake) { selectedTake = lastTake; } loadTakes(); }
+  if (S.last_take !== lastTake) { lastTake = S.last_take; if (lastTake) { selectedTake = lastTake; } }
+  if (S.takes_version !== takesVersion) { takesVersion = S.takes_version; loadTakes(); }
   if (S.state !== "playing" && audio && audio.ended) audio = null;
 }
 
@@ -405,6 +443,9 @@ $("stopBtn").onclick = stopAll;
 $("camBtn").onclick = () => cmd("camera", {on: !S.camera.on});
 $("micBtn").onclick = () => cmd("mic", {on: !S.mic.on});
 $("restBtn").onclick = () => cmd("rest_pose");
+$("undoBtn").onclick = () => cmd("undo");
+$("redoBtn").onclick = () => cmd("redo");
+$("layerSel").onchange = (e) => cmd("layer_base", {take: e.target.value});
 $("saveSettings").onclick = async () => { const r = await cmd("save_settings"); if (r.ok) toast("Saved to " + r.path.split(/[\\/]/).pop()); };
 $("helpBtn").onclick = () => $("helpDlg").showModal();
 $("closeHelp").onclick = () => $("helpDlg").close();
@@ -413,9 +454,14 @@ $("copyCode").onclick = () => { navigator.clipboard.writeText($("codeText").text
 
 document.addEventListener("keydown", (e) => {
   if (e.target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) && e.target.type !== "range") return;
-  if (e.repeat) return;
   const k = e.key.toLowerCase();
-  if ((k === "r" && !e.altKey) ) { e.preventDefault(); if (S && S.state === "live") cmd("record"); else stopAll(); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y")) {
+    e.preventDefault();
+    cmd(k === "y" || e.shiftKey ? "redo" : "undo");
+    return;
+  }
+  if (e.repeat) return;
+  if (k === "r" && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (S && S.state === "live") cmd("record"); else stopAll(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (k === " ") {
     e.preventDefault();

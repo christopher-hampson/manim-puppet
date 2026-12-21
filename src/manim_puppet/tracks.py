@@ -179,6 +179,75 @@ class MotionTrack:
         m = (self.times >= start) & (self.times <= end)
         return MotionTrack(self.times[m] - start, {k: v[m] for k, v in self.channels.items()}, self.meta)
 
+    def _match(self, names) -> list[str]:
+        """Channel names matching ``names`` (``"arm."`` matches every ``arm.*`` channel)."""
+        names = (names,) if isinstance(names, str) else tuple(names)
+        return [k for k in self.channels
+                if any(k == n or (n.endswith(".") and k.startswith(n)) for n in names)]
+
+    def without(self, *names) -> "MotionTrack":
+        """A copy without some channels: ``take.without("arm.")`` drops the arms,
+        ``take.without("head_x", "head_y")`` two face channels."""
+        drop = set(self._match(names))
+        return MotionTrack(self.times, {k: v for k, v in self.channels.items() if k not in drop}, self.meta)
+
+    def only(self, *names) -> "MotionTrack":
+        """A copy with just some channels (same matching as :meth:`without`)."""
+        keep = set(self._match(names))
+        return MotionTrack(self.times, {k: v for k, v in self.channels.items() if k in keep}, self.meta)
+
+    @classmethod
+    def layered(cls, *tracks: "MotionTrack", replace: bool = False,
+                starts=None) -> "MotionTrack":
+        """Combine takes recorded separately into one, e.g. a face take and an arms take.
+
+        Every take keeps its own channels, so nothing is lost. If two takes
+        record the same channel this raises, rather than silently letting one
+        win: drop it from one of them with :meth:`without`, or pass
+        ``replace=True`` to let later takes win.
+
+        Takes start at 0, or at ``starts[i]`` seconds. Before a take starts its
+        channels are at rest, and after it ends they hold their last value,
+        except ``.on`` channels (tracked arms, dragged limbs), which switch off
+        so those limbs ease back to rest.
+        """
+        starts = list(starts) if starts is not None else []
+        pairs = [(t, float(starts[i]) if i < len(starts) else 0.0)
+                 for i, t in enumerate(tracks) if t is not None]
+        tracks = [t for t, _ in pairs]
+        starts = [s for _, s in pairs]
+        if not tracks:
+            raise ValueError("no takes to layer")
+        if len(tracks) == 1 and starts[0] == 0:
+            return tracks[0]
+        owner: dict[str, int] = {}
+        for i, t in enumerate(tracks):
+            clash = sorted(k for k in t.channels if k in owner)
+            if clash and not replace:
+                shown = ", ".join(clash[:6]) + (" ..." if len(clash) > 6 else "")
+                raise ValueError(
+                    f"takes {owner[clash[0]] + 1} and {i + 1} both record {shown}: drop them from one "
+                    f"take with .without(...), or pass replace=True to let the later take win")
+            owner.update({k: i for k in t.channels})
+        ends = [np.array([s + t.duration + 1e-3]) for t, s in zip(tracks, starts)]  # where .on drops
+        times = np.unique(np.concatenate([t.times + s for t, s in zip(tracks, starts)]
+                                         + [np.zeros(1)] + ends))
+        times = times[times <= max(s + t.duration for t, s in zip(tracks, starts)) + 1e-3]
+        rest = Pose()
+        chans = {}
+        for k, i in owner.items():
+            t, local = tracks[i], times - starts[i]
+            col = np.array([t.sample(x, only=[k])[k] for x in local]) if cls.is_step(k) \
+                else np.interp(local, t.times, t.channels[k])
+            before = 0.0 if k.endswith(".on") else getattr(rest, k, None)
+            if before is not None and isinstance(before, (int, float)):
+                col = np.where(local < -1e-9, float(before), col)
+            if k.endswith(".on"):
+                col = np.where(local > t.duration + 1e-9, 0.0, col)
+            chans[k] = col
+        meta = {"layers": [t.meta.get("name", f"take {i + 1}") for i, t in enumerate(tracks)]}
+        return cls(times, chans, meta)
+
     def __repr__(self):
         return f"MotionTrack({len(self.times)} samples, {self.duration:.2f}s, {sorted(self.channels)})"
 

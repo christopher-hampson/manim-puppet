@@ -1216,15 +1216,40 @@ class Puppet(VGroup):
         return self.render()
 
     # ---------------------------------------------------------- performance
-    def perform(self, lipsync: VisemeTrack | None = None, motion: MotionTrack | None = None,
-                *, loop: bool = False) -> float:
+    def perform(self, lipsync: VisemeTrack | None = None, motion=None,
+                *, loop: bool = False, layer: bool = False) -> float:
         """Start playing tracks from the puppet's current time.
 
         The puppet advances its own clock every frame, so after
         ``puppet.perform(...)`` you can ``self.wait()`` or ``self.play(...)``
         other animations and the performance keeps running. Returns the
         performance duration in seconds.
+
+        ``motion`` can be a list of takes recorded separately, such as a face
+        take and an arms take: they play together (see
+        :meth:`MotionTrack.layered`). A new ``perform`` replaces a running
+        one, unless ``layer=True``: then the new tracks start now, on top of
+        the running performance, and it is an error for both to drive the
+        same channel (or both to have lip sync).
         """
+        if isinstance(motion, (list, tuple)):  # takes recorded separately: play them together
+            motion = MotionTrack.layered(*motion)
+        old = self._performance
+        if layer and old is not None:
+            if old.loop or loop:
+                raise ValueError("layer=True does not work with looping performances")
+            now = self.time - old.start
+            if lipsync is not None and old.lipsync is not None:
+                raise ValueError("both performances have lip sync")
+            lipsync = lipsync.shifted(now) if lipsync is not None else old.lipsync
+            if motion is not None:
+                motion = MotionTrack.layered(old.motion, motion, starts=[0, now]) \
+                    if old.motion is not None else MotionTrack.layered(motion, starts=[now])
+            else:
+                motion = old.motion
+            dur = max(old.duration, lipsync.duration if lipsync else 0, motion.duration if motion else 0)
+            self._performance = _Performance(lipsync, motion, old.start, dur, False)
+            return dur - now
         dur = max(lipsync.duration if lipsync else 0, motion.duration if motion else 0)
         self._performance = _Performance(lipsync, motion, self.time, dur, loop)
         self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}

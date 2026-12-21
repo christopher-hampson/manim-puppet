@@ -5,6 +5,7 @@ Only listens on 127.0.0.1. Routes:
 * ``/``                       the studio page (``static/``)
 * ``/stream/puppet``          MJPEG of the live puppet
 * ``/stream/camera``          MJPEG of the camera with tracking points
+* ``/stream/body``            MJPEG of the optional body (arms) camera
 * ``/api/state``              JSON status
 * ``/api/takes``              JSON list of takes
 * ``/api/takes/<id>/code``    a Manim scene that replays the take
@@ -88,6 +89,8 @@ def _handler(studio: Studio):
                 return self._stream("puppet")
             if path == "/stream/camera":
                 return self._stream("camera")
+            if path == "/stream/body":
+                return self._stream("body")
             if path == "/api/state":
                 return self._json(studio.status())
             if path == "/api/takes":
@@ -121,7 +124,7 @@ def _handler(studio: Studio):
                 n = int(self.headers.get("Content-Length", 0))
                 msg = json.loads(self.rfile.read(n) or b"{}")
                 result = run_command(studio, msg)
-            except (KeyError, ValueError, TypeError) as exc:
+            except (KeyError, ValueError, TypeError, FileExistsError) as exc:
                 return self._json({"ok": False, "error": str(exc)}, 400)
             except Exception as exc:  # reported in the UI
                 studio.log(str(exc), "error")
@@ -155,6 +158,14 @@ def run_command(studio: Studio, msg: dict):
         studio.delete_take(msg["take"])
     elif cmd == "rename_take":
         studio.rename_take(msg["take"], msg["name"])
+    elif cmd == "undo":
+        return {"label": studio.undo()}
+    elif cmd == "redo":
+        return {"label": studio.redo()}
+    elif cmd == "layer_base":
+        studio.set_layer_base(msg.get("take") or None)
+    elif cmd == "body_camera":
+        studio.set_body_camera(bool(msg["on"]))
     elif cmd == "save_settings":
         return {"path": str(studio.save_settings_to_puppet())}
     else:

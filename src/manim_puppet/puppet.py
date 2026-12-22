@@ -164,6 +164,7 @@ class Puppet(VGroup):
         self._breathing = bcfg.get("enabled", True) if breathing is None and bcfg else bool(breathing)
         self.breath_rate = float(bcfg.get("rate", 13.0))      # breaths per minute
         self._setup_body(self.config.get("body", {}))
+        self._setup_neck()
 
         self.pose = Pose()
         self.limb_targets: dict[str, np.ndarray] = {}
@@ -727,7 +728,7 @@ class Puppet(VGroup):
 
     # ------------------------------------------------------------ body follow
     BODY_DEFAULTS = {"follow": 0.0, "follow_tilt": 0.0, "follow_turn": 0.0,
-                     "lag": 0.0, "shoulder_lift": 0.0}
+                     "lag": 0.0, "shoulder_lift": 0.0, "neck": 0.08}
 
     def _setup_body(self, cfg: dict):
         """Torso that follows the head and shrugs with raised arms (``[body]``).
@@ -756,6 +757,48 @@ class Puppet(VGroup):
         self._body_frame = (br["pivot"].copy(), float(top))
         for k in br["layers"]:
             self._body_keys.update(self.tree.descendants(k))
+
+    def _setup_neck(self):
+        """Keep the head on the neck.
+
+        The neck is usually drawn as part of the body, so when the head moves
+        (or the body follows it only part of the way) the neck has to bend to
+        meet it, as Character Animator's neck does. The body's shapes in a
+        band ``neck`` head heights tall, ending at the head's pivot and about
+        as wide as a neck, blend from following the body (bottom) to following
+        the head (top). Only shapes that tuck up behind the head (above its
+        pivot) count as the neck, so collars around it keep their shape."""
+        self._neck: list[tuple[VMobject, np.ndarray]] = []
+        head = self.roles.get("head")
+        span = self.body["neck"]
+        if head is None or span <= 0:
+            return
+        H = self.head_size
+        px, py = self.pivot(head)[:2]
+        y0, y1 = py - span * H, py
+        inner, outer = 0.14 * H, 0.32 * H
+        skip = set(self.tree.descendants(head)) | self._handle_keys
+        for lb in self.limbs.values():
+            for seg in lb.segments:
+                skip.update(self.tree.descendants(seg))
+            if lb.mesh:
+                skip.update(self.tree.descendants(lb.mesh))
+        within = set(self.tree.descendants(self.roles["body"])) if "body" in self.roles else None
+
+        def smooth(u):
+            u = np.clip(u, 0.0, 1.0)
+            return u * u * (3 - 2 * u)
+        for mob in self._leaves:
+            key = mob._pp_owner
+            if key in skip or (within is not None and key not in within) or not len(mob._pp_rest):
+                continue
+            r = mob._pp_rest[:, :2]
+            if r[:, 1].max() < py + 0.02 * H:
+                continue   # only a neck tucks up behind the head; collars and shirts stay put
+            w = smooth((r[:, 1] - y0) / (y1 - y0)) * (1 - smooth((np.abs(r[:, 0] - px) - inner) / (outer - inner)))
+            if w.max() > 1e-3:
+                self._neck.append((mob, w))
+        self._neck_ids = {id(m) for m, _ in self._neck}
 
     def set_body(self, **values) -> "Puppet":
         """``set_body(follow=0.4, follow_tilt=0.3, lag=0.12, shoulder_lift=0.06)``."""
@@ -1074,10 +1117,11 @@ class Puppet(VGroup):
         def add(key, M):
             local[key] = M @ local.get(key, I3)
 
+        body_M = None
         if "body" in R:
             piv = self.pivot(R["body"])
-            add(R["body"], _T(np.array([pose.body_x, pose.body_y]) * H)
-                @ ik.rotation_about(np.radians(pose.body_tilt), piv))
+            body_M = _T(np.array([pose.body_x, pose.body_y]) * H) @ ik.rotation_about(np.radians(pose.body_tilt), piv)
+            add(R["body"], body_M)
         if "head" in R:
             piv = self.pivot(R["head"])
             add(R["head"], _T(np.array([pose.head_x, pose.head_y]) * H)
@@ -1090,6 +1134,13 @@ class Puppet(VGroup):
             for k, pt in self._breath["riders"]:
                 if k != head:   # arms ride the shoulders; the head has its own pose
                     add(k, self._sway_affine(pt))
+        if body_M is not None and not np.allclose(body_M, I3):
+            # the body carries the head (and anything riding it) drawn outside the body layer
+            inside = set(self.tree.descendants(R["body"]))
+            riders = [R.get("head")] + ([k for k, _ in self._breath["riders"]] if self._breath else [])
+            for k in dict.fromkeys(riders):
+                if k is not None and k not in inside and not any(a in inside for a in self.tree.ancestors(k)):
+                    add(k, body_M)
         for role, amount in PARALLAX.items():
             for k in self._keys(role):
                 add(k, _T(np.array([pose.head_turn * amount * r["parallax"],
@@ -1250,6 +1301,8 @@ class Puppet(VGroup):
             hidden_all.update(self.tree.descendants(h))
         P = self.placement()
         warp = self._body_keys if (np.any(self._sway) or self._lifts) else ()
+        head = self.roles.get("head")
+        neck = {id(m): w for m, w in self._neck} if head is not None else {}
         for mob in self._leaves:
             key = mob._pp_owner
             if id(mob) in deformed:
@@ -1261,6 +1314,18 @@ class Puppet(VGroup):
                 M, rest = P, bent
             else:
                 M, rest = P @ world[key], mob._pp_rest
+            if id(mob) in neck:            # bend the neck to meet the head
+                if M is P:
+                    base = rest[:, :2]
+                else:
+                    W = world[key]
+                    base = rest[:, :2] @ W[:2, :2].T + W[:2, 2]
+                Wh = world[head]
+                on_head = mob._pp_rest[:, :2] @ Wh[:2, :2].T + Wh[:2, 2]
+                w = neck[id(mob)][:, None]
+                rest = rest.copy()
+                rest[:, :2] = base + w * (on_head - base)
+                M = P
             if len(rest):
                 pts = rest.copy()
                 pts[:, :2] = rest[:, :2] @ M[:2, :2].T + M[:2, 2]
@@ -1491,6 +1556,9 @@ class Puppet(VGroup):
             lines.append(f"  body follow: {b['follow']:g} position, {b['follow_tilt']:g} tilt,"
                          f" {b['follow_turn']:g} turn, lag {b['lag']:g}s,"
                          f" shoulder lift {b['shoulder_lift']:g}")
+        if self._neck:
+            lines.append(f"  neck: {', '.join(sorted({self.nodes[m._pp_owner].name or self.nodes[self.nodes[m._pp_owner].parent].name or '?' for m, _ in self._neck}))}"
+                         f" bends to meet the head ({self.body['neck']:g} head heights)")
         if self.strength:
             lines.append("  take strength: " + ", ".join(f"{k} x{v:g}" for k, v in self.strength.items()))
         lims = {k: v for k, v in self.limits.items() if v is not None}

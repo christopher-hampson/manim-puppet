@@ -416,6 +416,16 @@ shoulder_lift = 0.07 # jacket shoulder rises as an arm is raised (head heights)
 
 The chest layers (the breathing layers) bend from the hips instead of moving as one piece, so the hem stays on the hips and the legs stay planted. Arms ride the shoulders, and raised arms lift the shoulder they hang from. You can also set these with `puppet.set_body(...)`, or with the *Body* sliders in the studio.
 
+**The head stays on the neck.** The neck is often drawn as part of the body, beside the head layer rather than inside it. Two things keep the two joined:
+
+* `body_x`, `body_y` and `body_tilt` move the head with the body, even when the head layer isn't inside the body layer.
+* The neck bends to meet the head. The part of the neck that tucks up behind the head moves with the head, and the part above the collar blends from the body to the head. Collars and shirts around it keep their shape. `neck` sets how tall the bending part is, in head heights (the default is 0.08; 0 turns it off):
+
+```toml
+[body]
+neck = 0.08
+```
+
 ## Development
 
 ```bash

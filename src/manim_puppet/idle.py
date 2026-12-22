@@ -20,14 +20,14 @@ import numpy as np
 #: head heights for x/y, degrees for tilt, -1..1 for the rest). Measured to
 #: look like a person sitting still in front of a webcam.
 CHANNELS = {
-    "head_x": 0.008,
-    "head_y": 0.004,
-    "head_tilt": 1.2,
-    "head_turn": 0.035,
-    "head_nod": 0.07,
-    "brow_left": 0.05,
-    "brow_right": 0.05,
-    "body_tilt": 0.4,
+    "head_x": 0.004,
+    "head_y": 0.002,
+    "head_tilt": 0.6,
+    "head_turn": 0.018,
+    "head_nod": 0.035,
+    "brow_left": 0.025,
+    "brow_right": 0.025,
+    "body_tilt": 0.2,
 }
 
 #: channels that move together: (shared source, share of it)
@@ -43,12 +43,12 @@ class IdleSettings:
     amount: float = 1.0
     #: how fast it wanders (1 = natural; 2 = twice as restless)
     speed: float = 1.0
-    #: the fast, faint shake on top (share of the slow drift; 0 = none)
-    tremor: float = 0.12
+    #: a quicker wobble on top (share of the slow drift; 0 = none)
+    tremor: float = 0.0
     #: how far the eyes hop between fixations (-1..1 gaze units; 0 = still eyes)
-    gaze: float = 0.12
+    gaze: float = 0.06
     #: average seconds the eyes rest before hopping
-    fixation: float = 1.4
+    fixation: float = 2.2
     #: a different seed gives a different (but repeatable) performance
     seed: int = 0
     enabled: bool = True
@@ -95,8 +95,8 @@ class IdleMotion:
 
     def _build(self):
         names = set(CHANNELS) | {src for src, _ in _COUPLED.values()}
-        self._slow = {n: _Noise(self._rng(n), 0.08, 0.6, 5) for n in names}
-        self._fast = {n: _Noise(self._rng(n + ":tremor"), 4.0, 8.0, 3) for n in CHANNELS}
+        self._slow = {n: _Noise(self._rng(n), 0.04, 0.3, 6) for n in names}
+        self._fast = {n: _Noise(self._rng(n + ":tremor"), 1.0, 2.5, 3) for n in CHANNELS}
         self._seed_built = self.settings.seed
         self._fix_t: list[float] = [0.0]
         self._fix_xy: list[np.ndarray] = [np.zeros(2)]
@@ -116,7 +116,8 @@ class IdleMotion:
             if name in _COUPLED:
                 src, share = _COUPLED[name]
                 v = share * self._slow[src](u) + np.sqrt(1 - share * share) * v
-            v += s.tremor * self._fast[name](u)
+            if s.tremor:
+                v += s.tremor * self._fast[name](u)
             out[name] = s.amount * rms * v
         if s.gaze > 0:
             gx, gy = self.gaze_at(u)
@@ -124,7 +125,7 @@ class IdleMotion:
         return out
 
     def gaze_at(self, u: float) -> tuple[float, float]:
-        """Saccades: the eyes rest, then hop (in about 40 ms) to a new point,
+        """Saccades: the eyes rest, then hop (in about 60 ms) to a new point,
         mostly near the camera."""
         s = self.settings
         while self._fix_t[-1] <= u:                   # lay out fixations up to u
@@ -134,7 +135,7 @@ class IdleMotion:
             self._fix_t.append(self._fix_t[-1] + hold)
             self._fix_xy.append(np.array([r * np.cos(a), 0.6 * r * np.sin(a)]))
         i = int(np.searchsorted(self._fix_t, u, side="right")) - 1
-        k = np.clip((u - self._fix_t[i]) / 0.04, 0, 1)          # the hop itself
+        k = np.clip((u - self._fix_t[i]) / 0.06, 0, 1)          # the hop itself
         k = k * k * (3 - 2 * k)
         prev = self._fix_xy[i - 1] if i > 0 else self._fix_xy[0]
         xy = prev + k * (self._fix_xy[i] - prev)

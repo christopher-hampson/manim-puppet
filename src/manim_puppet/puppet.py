@@ -84,8 +84,8 @@ class Puppet(VGroup):
         Blink every few seconds on its own, like Character Animator's
         auto-blink behaviour.
     idle
-        Add the small, restless movement of motion capture (head drift, eye
-        saccades, brow twitches, a faint tremor), so a keyframed puppet
+        Add the small, restless movement of motion capture (slow head drift,
+        eye saccades, brow twitches), so a keyframed puppet
         doesn't look frozen. ``True`` for the defaults, or a dict of
         settings such as ``{"amount": 0.7, "speed": 1.2}``. See :meth:`idle`.
         Defaults to the bundle's ``[idle]`` table, else off.
@@ -1514,7 +1514,7 @@ class Puppet(VGroup):
         ``puppet.idle()`` turns it on; ``puppet.idle(False)`` eases it out;
         ``puppet.idle(amount=0.5, speed=1.5)`` changes it (and turns it on).
         Settings: ``amount`` (overall size, 1 = a person sitting still),
-        ``speed``, ``tremor`` (the fast shake, as a share of the drift),
+        ``speed``, ``tremor`` (a quicker wobble, as a share of the drift; off by default),
         ``gaze`` (how far the eyes hop), ``fixation`` (seconds between hops)
         and ``seed`` (a different, repeatable performance). Switching eases
         in or out over :attr:`IDLE_FADE` seconds. Channels a playing take

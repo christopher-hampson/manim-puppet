@@ -60,8 +60,8 @@ def test_kwarg_method_and_settings():
     assert p.idle_settings["amount"] == 0.5 and p.idle_settings["on"]
     small = _series(p, ["head_tilt"]).std()
     p.idle(amount=1.0)
-    big = _series(p, ["head_tilt"], start=10).std()
-    assert big > 1.4 * small
+    big = _series(p, ["head_tilt"]).std()          # the same moments, at twice the amount
+    assert big == pytest.approx(2 * small, rel=0.05)
     with pytest.raises(KeyError, match="unknown idle settings"):
         p.idle(wobble=1)
 

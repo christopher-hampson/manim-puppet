@@ -11,6 +11,7 @@ Character Animator-style puppets for [Manim](https://www.manim.community/):
 * **Face motion capture.** Record head position, tilt and turn, eyebrows, gaze, blinks and mouth from a webcam or video file. Takes save to JSON so you can replay them in any scene.
 * **Arm tracking.** Your arms drive the puppet's arms through IK, using [MediaPipe Pose](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker). The elbow bends the way yours does. See [Arm tracking](#arm-tracking).
 * **Inverse kinematics.** Move hands and feet to points and the arms and legs solve themselves. Limbs can also be pinned in place, like a *Fixed* handle in Character Animator.
+* **Idle motion.** The small, restless movement of real capture (head drift, eye saccades, brow twitches), so a keyframed puppet never looks frozen. See [Idle motion](#idle-motion).
 * **Automatic mesh deformation.** A limb drawn as one continuous shape bends smoothly at its joints, the way Character Animator's mesh warp works. Long chains (tails, tentacles) keep their drawn curve as they bend. The output is still sharp vector art.
 * **Character Animator import.** `manim-puppet import Character.puppet` converts the puppet's Illustrator artwork and recorded takes. See [below](#importing-from-adobe-character-animator).
 
@@ -379,6 +380,32 @@ wind = 0.5
 | `enabled` | true | Turn it off without removing it |
 
 In a scene, `puppet.dangle("tail", wind=1.5)` changes the settings (or makes any limb dangle), and `puppet.settle()` puts every dangle back at rest. A dangling limb you pin, drag or `Reach` with is driven by IK while held, and swings on from there when you let go. Physics runs on the puppet's own clock, so renders come out the same every time.
+
+### Idle motion
+
+Motion capture is never perfectly still: the head drifts and settles, the eyes hop between points, the brows twitch, and a faint tremor rides on top. A keyframed puppet has none of this, so it can look frozen between moves. Idle motion adds it back:
+
+```python
+sam = Puppet("Sam.pupp", idle=True)            # or idle={"amount": 0.7}
+sam.idle(amount=1.2, speed=0.8)                # change it (and switch it on)
+sam.idle(False)                                # ease it out; sam.idle() eases it back in
+```
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `amount` | 1.0 | Overall size. 1 looks like a person sitting still in front of a webcam; 0 is none |
+| `speed` | 1.0 | How fast it wanders. 2 is twice as restless |
+| `tremor` | 0.12 | The fast, faint shake on top, as a share of the slow drift |
+| `gaze` | 0.12 | How far the eyes hop between fixations (0 keeps the eyes still) |
+| `fixation` | 1.4 | Average seconds the eyes rest before hopping |
+| `seed` | 0 | A different seed gives a different, repeatable performance |
+
+It moves the head (position, tilt, turn, nod), the brows (mostly together, as real brows do), the eyes and a little of the body. It is added on top of the pose, so `SetPose`, `Reach` and lip sync work as usual. Any channel a playing take drives is left alone, since real capture already moves. The movement depends only on the puppet's clock, so a scene renders the same every time. Switching it on or off eases over 0.6 seconds. To make it the default for a puppet, add an `[idle]` table (empty for the defaults) to its `puppet.toml`:
+
+```toml
+[idle]
+amount = 0.8
+```
 
 ### Breathing
 

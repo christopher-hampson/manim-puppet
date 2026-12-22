@@ -16,6 +16,7 @@ from .naming import (BREATHE_NAMES, DEFAULT_LIMITS, LIMB_TEMPLATES, PARALLAX, RO
                      canonical_viseme, is_handle_name, norm)
 from . import bundle as _bundle
 from .dangle import DangleChain, DangleSettings
+from .idle import IdleMotion, IdleSettings
 from .deform import LayerMesh
 from .svg_tree import LayeredSVG, Node
 from .tracks import MotionTrack, Pose, VisemeTrack
@@ -82,10 +83,16 @@ class Puppet(VGroup):
     auto_blink
         Blink every few seconds on its own, like Character Animator's
         auto-blink behaviour.
+    idle
+        Add the small, restless movement of motion capture (head drift, eye
+        saccades, brow twitches, a faint tremor), so a keyframed puppet
+        doesn't look frozen. ``True`` for the defaults, or a dict of
+        settings such as ``{"amount": 0.7, "speed": 1.2}``. See :meth:`idle`.
+        Defaults to the bundle's ``[idle]`` table, else off.
     """
 
     def __init__(self, source, *, height: float = 6.0, show_handles: bool = False,
-                 auto_blink: bool = False, breathing: bool | None = None,
+                 auto_blink: bool = False, breathing: bool | None = None, idle: bool | dict | None = None,
                  strength: dict | None = None, limits: dict | None = None, **kwargs):
         super().__init__(**kwargs)
         source = Path(source)
@@ -182,6 +189,17 @@ class Puppet(VGroup):
         #: a performance played by the Perform animation (on top of ``_performance``)
         self._clip: _Performance | None = None
         self._blink_auto = auto_blink
+        icfg = dict(self.config.get("idle", {}))
+        if idle is None:
+            idle = icfg.pop("enabled", True) and icfg if "idle" in self.config else False
+            if idle == {}:
+                idle = True
+        elif isinstance(idle, dict):
+            idle = {**{k: v for k, v in icfg.items() if k != "enabled"}, **idle}
+        elif idle is True:
+            idle = {k: v for k, v in icfg.items() if k != "enabled"} or True
+        self._idle = IdleMotion(IdleSettings().update(**(idle if isinstance(idle, dict) else {})))
+        self._idle_fade = (0.0, 1.0, 1.0) if idle else (0.0, 0.0, 0.0)   # (start time, from, to)
         self._next_blink = 2.0
         self._blink_start = None
         self._rng = random.Random(0)
@@ -931,6 +949,7 @@ class Puppet(VGroup):
                 self._performance_extras(perf.motion, t)
             if perf.lipsync is not None:
                 pose.viseme = perf.lipsync.at(t)
+        self._apply_idle(pose)
         if self._blink_start is not None:
             k = (self.time - self._blink_start) / 0.15
             b = max(0.0, 1 - abs(2 * k - 1)) if 0 <= k <= 1 else 0.0
@@ -1487,6 +1506,49 @@ class Puppet(VGroup):
         self._perf_limbs, self._perf_swaps, self._perf_arms = {}, {}, {}
         return self.render()
 
+    IDLE_FADE = 0.6   # seconds to ease idle motion in or out
+
+    def idle(self, on: bool = True, **settings) -> "Puppet":
+        """Switch idle motion on or off, and change its settings.
+
+        ``puppet.idle()`` turns it on; ``puppet.idle(False)`` eases it out;
+        ``puppet.idle(amount=0.5, speed=1.5)`` changes it (and turns it on).
+        Settings: ``amount`` (overall size, 1 = a person sitting still),
+        ``speed``, ``tremor`` (the fast shake, as a share of the drift),
+        ``gaze`` (how far the eyes hop), ``fixation`` (seconds between hops)
+        and ``seed`` (a different, repeatable performance). Switching eases
+        in or out over :attr:`IDLE_FADE` seconds. Channels a playing take
+        drives are left alone, since real capture already moves.
+        """
+        self._idle.settings.update(**settings)
+        now = self._idle_weight()
+        target = 1.0 if on else 0.0
+        if target != self._idle_fade[2]:
+            self._idle_fade = (self.time, now, target)
+        return self
+
+    @property
+    def idle_settings(self) -> dict:
+        """The idle motion settings, and whether it is on."""
+        return {**self._idle.settings.to_dict(), "on": self._idle_fade[2] > 0}
+
+    def _idle_weight(self) -> float:
+        t0, a, b = self._idle_fade
+        k = float(np.clip((self.time - t0) / self.IDLE_FADE, 0.0, 1.0))
+        return a + (b - a) * k * k * (3 - 2 * k)
+
+    def _apply_idle(self, pose: Pose) -> None:
+        w = self._idle_weight()
+        if w <= 0:
+            return
+        driven = set()
+        for perf in (self._performance, self._clip):
+            if perf is not None and perf.motion is not None:
+                driven.update(perf.motion.channels)
+        for k, v in self._idle.offsets(self.time).items():
+            if k not in driven:
+                setattr(pose, k, getattr(pose, k) + w * v)
+
     def auto_blink(self, on: bool = True) -> "Puppet":
         self._blink_auto = on
         return self
@@ -1559,6 +1621,10 @@ class Puppet(VGroup):
         if self._neck:
             lines.append(f"  neck: {', '.join(sorted({self.nodes[m._pp_owner].name or self.nodes[self.nodes[m._pp_owner].parent].name or '?' for m, _ in self._neck}))}"
                          f" bends to meet the head ({self.body['neck']:g} head heights)")
+        if self.idle_settings["on"]:
+            st = self._idle.settings
+            lines.append(f"  idle motion: amount {st.amount:g}, speed {st.speed:g}, tremor {st.tremor:g},"
+                         f" gaze {st.gaze:g}, fixation {st.fixation:g}s, seed {st.seed}")
         if self.strength:
             lines.append("  take strength: " + ", ".join(f"{k} x{v:g}" for k, v in self.strength.items()))
         lims = {k: v for k, v in self.limits.items() if v is not None}

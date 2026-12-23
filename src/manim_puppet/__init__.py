@@ -4,6 +4,10 @@
     from manim_puppet import *
 """
 
+# Group opacity: FadeIn/FadeOut and set_opacity fade a puppet (any group) as
+# one picture, so its overlapping parts and hidden layers never show through.
+# Importing it patches Manim; MANIM_GROUP_OPACITY=0 leaves Manim as it is.
+from . import group_opacity
 from .animations import Perform, ReleaseLimb, Reach, SetPose
 from . import ik
 from .lipsync import lipsync, lipsync_cached

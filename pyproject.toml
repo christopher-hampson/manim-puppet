@@ -55,3 +55,8 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+# manim-next branch: develop against Manim's next version (colours as paints,
+# renderers that only draw). Drop this pin once that version is released.
+[tool.uv.sources]
+manim = { git = "https://github.com/ManimCommunity/manim", rev = "4a5f2607086b41fdb1d5b35a5d4da2f49d9f6d50" }

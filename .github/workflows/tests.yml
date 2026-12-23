@@ -1,9 +1,9 @@
-# Run the tests on every push to main and on every pull request.
+# Run the tests on every push to main or manim-next and on every pull request.
 name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, manim-next]
   pull_request:
   workflow_dispatch:
 

@@ -223,48 +223,38 @@ class AudioInput:
 
 
 # --------------------------------------------------------------------------
-def _fast_camera_class():
-    """A Manim ``Camera`` that caches each path's subpath layout.
+class _Drawer:
+    """Draws the live preview with Manim's own renderer.
 
-    Puppet parts only move rigidly (or by mesh warps that keep the point
-    count), so where a path splits into subpaths never changes; Manim
-    recomputes it for every shape on every frame, which dominates the
-    preview's draw time.
+    Manim's renderers only draw: a :class:`FrameBuilder` takes a snapshot of the
+    mobjects as a camera sees them, and the renderer draws it into a frame. The
+    studio keeps one builder and one renderer for every frame, so shapes that
+    did not change since the last frame are not taken again and Cairo reuses
+    the paths it built. That is what makes the preview fast.
     """
-    from manim import Camera
 
-    class FastCamera(Camera):
-        _layout: dict = {}
+    def __init__(self, size: int, units: float, background: str):
+        from manim import Camera
+        from manim.renderer.backends import Cairo
+        from manim.renderer.frame import FrameBuilder
 
-        def set_cairo_context_path(self, ctx, vmobject):
-            points = self.transform_points_pre_display(vmobject, vmobject.points)
-            n = len(points)
-            if n == 0:
-                return self
-            key = id(vmobject)
-            lay = self._layout.get(key)
-            if lay is None or lay[0] != n or lay[1] is not vmobject:
-                nppcc = vmobject.n_points_per_cubic_curve
-                subs = []
-                for a, b in vmobject.get_subpath_split_indices_from_points(points, n_dims=2):
-                    a, b = int(a), int(b)
-                    if b - a >= nppcc:
-                        closed = bool(vmobject.consider_points_equals_2d(points[a], points[b - 1]))
-                        subs.append((a, b, closed))
-                lay = self._layout[key] = (n, vmobject, subs)
-            ctx.new_path()
-            xy = points[:, :2].ravel().tolist()
-            move, curve, new_sub, close = ctx.move_to, ctx.curve_to, ctx.new_sub_path, ctx.close_path
-            for a, b, closed in lay[2]:
-                new_sub()
-                move(xy[2 * a], xy[2 * a + 1])
-                for i in range(2 * a + 2, 2 * b - 5, 8):
-                    curve(*xy[i:i + 6])
-                if closed:
-                    close()
-            return self
+        self.size = int(size)
+        self.camera = Camera(frame_width=units, frame_height=units, background_color=background)
+        self._builder_class = FrameBuilder
+        self.builder = FrameBuilder(self.size, self.size)
+        self.renderer = Cairo().create()
 
-    return FastCamera
+    def forget(self):
+        """Start afresh, for a puppet that replaces the old one."""
+        self.builder = self._builder_class(self.size, self.size)
+
+    def draw(self, mobjects) -> np.ndarray:
+        """The mobjects (in drawing order) as RGBA pixels, row 0 at the top."""
+        nodes, config = self.builder.build(self.camera, mobjects)
+        return self.renderer.render(nodes, config).pixels()
+
+    def close(self):
+        self.renderer.close()
 
 
 class Studio:
@@ -1262,12 +1252,9 @@ class Studio:
     def _render_loop(self):
         self.puppet_error = ""
         try:
-            from manim import ManimColor
-
             p = self._build_puppet()
             self._frame_units = 8.0
-            cam = _fast_camera_class()(pixel_width=self.size, pixel_height=self.size, frame_width=8.0,
-                         frame_height=8.0, background_color=ManimColor("#3a3d42"))
+            cam = _Drawer(self.size, self._frame_units, "#3a3d42")
             self._load_settings_from(p)
             self._adopt_puppet(p)
         except Exception as exc:
@@ -1281,6 +1268,7 @@ class Studio:
             t0 = time.monotonic()
             if self._new_puppet is not None:      # the rig changed: swap in the reloaded puppet
                 p, self._new_puppet = self._new_puppet, None
+                cam.forget()
                 self._adopt_puppet(p)
             while True:
                 try:
@@ -1303,6 +1291,7 @@ class Studio:
                 time.sleep(0.2)
             self.render_ms = (time.monotonic() - t0) * 1000
             time.sleep(max(0.0, frame_t - (time.monotonic() - t0)))
+        cam.close()
 
     def _build_puppet(self) -> Puppet:
         p = Puppet(self.puppet_path)
@@ -1586,9 +1575,7 @@ class Studio:
     def _publish(self, p: Puppet, cam):
         from PIL import Image
 
-        cam.reset()
-        cam.capture_mobject(p)
-        img = Image.fromarray(cam.pixel_array[:, :, :3])
+        img = Image.fromarray(cam.draw(p.shown_shapes())[:, :, :3])
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=82)
         to_img = lambda q: [float(q[0]) / self._frame_units + 0.5, 0.5 - float(q[1]) / self._frame_units]

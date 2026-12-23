@@ -105,3 +105,21 @@ def test_server(studio):
             urllib.request.urlopen(url + "takes/..%2F..%2Fetc%2Fpasswd")
     finally:
         httpd.shutdown()
+
+
+def test_preview_draws_only_what_shows():
+    """The preview skips hidden shapes and handles; the picture is the same."""
+    import numpy as np
+
+    from manim_puppet import Puppet
+    from manim_puppet.studio.engine import _Drawer
+
+    p = Puppet(SAM, breathing=False)
+    p.scale_to_fit_height(7.2).move_to([0, 0, 0])
+    p.set_pose(head_turn=0.8, mouth_open=1.0)
+    shown = p.shown_shapes()
+    assert 0 < len(shown) < len(p.family_members_with_points())
+    whole = _Drawer(200, 8.0, "#3a3d42").draw([p])
+    part = _Drawer(200, 8.0, "#3a3d42").draw(shown)
+    assert whole.shape == (200, 200, 4)
+    assert np.abs(whole.astype(int) - part.astype(int)).max() == 0

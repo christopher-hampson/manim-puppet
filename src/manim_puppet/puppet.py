@@ -1316,9 +1316,7 @@ class Puppet(VGroup):
             world = self._worlds(local, self._solve_limbs(world, local))
         self._last_world = world
         deformed = self._deform_meshes(world)
-        hidden_all = set()
-        for h in hidden:
-            hidden_all.update(self.tree.descendants(h))
+        hidden_all = self._hidden_shapes(hidden)
         P = self.placement()
         warp = self._body_keys if (np.any(self._sway) or self._lifts) else ()
         head = self.roles.get("head")
@@ -1347,9 +1345,16 @@ class Puppet(VGroup):
                 rest[:, :2] = base + w * (on_head - base)
                 M = P
             if len(rest):
-                pts = rest.copy()
-                pts[:, :2] = rest[:, :2] @ M[:2, :2].T + M[:2, 2]
-                mob.points = pts
+                # a shape its layer carries rigidly keeps its points while the layer
+                # stays put: assigning them anyway makes renderers that watch for
+                # changed points (Manim after 0.22) rebuild every path every frame
+                drawn = (id(rest), M.tobytes()) if rest is mob._pp_rest else None
+                last = getattr(mob, "_pp_drawn", None)
+                if drawn is None or last is None or last[0] != drawn or last[1] is not mob.points:
+                    pts = rest.copy()
+                    pts[:, :2] = rest[:, :2] @ M[:2, :2].T + M[:2, 2]
+                    mob.points = pts
+                    mob._pp_drawn = (drawn, mob.points) if drawn is not None else None
             visible = key not in hidden_all
             if visible != mob._pp_visible:
                 mob._pp_visible = visible
@@ -1360,6 +1365,38 @@ class Puppet(VGroup):
                     if len(now) == len(rest):
                         setter(opacity=list(rest) if visible else 0, family=False)
         return self
+
+    def _hidden_shapes(self, hidden) -> set:
+        """Every layer under the hidden layers (the tree is fixed once built)."""
+        memo = self.__dict__.setdefault("_hidden_memo", {})
+        key = frozenset(hidden)
+        out = memo.get(key)
+        if out is None:
+            out = set()
+            for h in hidden:
+                out.update(self.tree.descendants(h))
+            if len(memo) > 256:
+                memo.clear()
+            memo[key] = out
+        return out
+
+    def shown_shapes(self) -> list:
+        """The shapes that can be seen now, in drawing order: not hidden by a
+        viseme, view, blink or swap, and not a handle. Drawing only these looks
+        the same as drawing the whole puppet, and costs less."""
+        out = []
+        for m in self.family_members_with_points():
+            if not getattr(m, "_pp_visible", True):
+                continue
+            shows = m.__dict__.get("_pp_shows")
+            if shows is None:
+                fill, stroke = getattr(m, "_pp_fill", None), getattr(m, "_pp_stroke", None)
+                shows = fill is None or bool(fill.max(initial=0) > 0) or (
+                    bool(stroke.max(initial=0) > 0) and m.get_stroke_width() > 0)
+                m._pp_shows = shows
+            if shows:
+                out.append(m)
+        return out
 
     def _deform_meshes(self, world) -> dict[int, np.ndarray]:
         """Bend mesh layers whose limbs are being posed; others stay rigid."""

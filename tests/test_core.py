@@ -140,3 +140,19 @@ def test_performance_clock():
     assert _visible(p, p.visemes["Oh"])
     p.update(0.6)  # past the end -> back to neutral
     assert _visible(p, p.visemes["Neutral"])
+
+
+def test_still_shapes_keep_their_points():
+    """Only shapes that moved get new points, so renderers can reuse the rest."""
+    p = Puppet(SAM, breathing=False)
+    p.render()
+    brow = {id(m) for k, n in p.nodes.items() if n.name == "Left Eyebrow"   # one per head view
+            for m in p.tree.mobjects_of(k)}
+    before = {id(m): m.points for m in p._leaves}
+    p.render()                                         # nothing changed
+    assert all(m.points is before[id(m)] for m in p._leaves)
+    p.set_pose(brow_left=1.0)                          # only the left brow moves
+    moved = {id(m) for m in p._leaves if m.points is not before[id(m)]}
+    assert moved and moved <= brow
+    p.shift([1, 0, 0]).render()                        # Manim moves the whole puppet
+    assert all(m.points is not before[id(m)] for m in p._leaves if len(m.points))

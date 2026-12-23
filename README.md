@@ -258,7 +258,7 @@ gravity = 6
 
 Takes store raw tracking, so the strengths and limits are applied when the take plays back. The **{ }** code includes the studio's settings at the time you recorded. **Save settings to puppet** writes the sliders into the bundle's `puppet.toml`, so every scene uses them.
 
-The preview is drawn with Manim itself (with a cached-path camera), so it looks exactly like your render.
+The preview is drawn by Manim's own Cairo renderer, so it looks exactly like your render. It keeps one renderer for the whole session and draws only the shapes that can be seen, so shapes that didn't move since the last frame cost almost nothing.
 
 ## Arm tracking
 

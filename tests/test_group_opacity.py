@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 from manim import (BLUE, DOWN, GREEN, RED, RIGHT, LEFT, UP, YELLOW, Circle, FadeIn, FadeOut,
-                   Group, ImageMobject, MathTex, Mobject, Scene, Square, VGroup, color_to_rgb,
+                   Group, ImageMobject, Mobject, Scene, ShowSubmobjectsOneByOne, Square, VGroup, color_to_rgb,
                    linear, tempconfig)
 from manim.scene.scene_file_writer import SceneFileWriter
 
@@ -103,10 +103,13 @@ def test_a_group_at_opacity_zero_is_not_drawn():
 
 
 def test_manims_own_calls_keep_the_old_set_opacity():
-    tex = MathTex("a", "+", "b").set_opacity_by_tex("b", 1, remaining_opacity=0.2)
-    assert tex.get_group_opacity() == 1
-    assert tex[0].get_fill_opacity() == pytest.approx(0.2)
-    assert tex[2][0].get_fill_opacity() == 1
+    # ShowSubmobjectsOneByOne hides earlier parts with set_opacity(0), from
+    # inside Manim: that stays Manim's own per-shape set_opacity.
+    parts = [pair(), pair()]
+    ShowSubmobjectsOneByOne(parts).update_submobject_list(2)
+    assert parts[0].get_group_opacity() == 1
+    assert [m.get_fill_opacity() for m in parts[0]] == [0, 0]
+    assert [m.get_fill_opacity() for m in parts[1]] == [1, 1]
 
 
 def test_native_puts_manim_back():

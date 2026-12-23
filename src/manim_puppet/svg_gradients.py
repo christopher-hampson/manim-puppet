@@ -12,13 +12,20 @@ uses one a fill the Cairo renderer can draw:
 * radial gradients are shaded along the line from the gradient's centre
   through the shape, rather than averaged to one colour.
 
-Those fills are a fallback. Each shape also remembers its exact gradient,
-and the Cairo camera is patched (:func:`install_camera_gradients`) to paint
-it as a real Cairo linear or radial gradient: every stop, the focal point and
-``gradientTransform``, exactly as Illustrator and browsers draw it. The
-gradient follows the shape: at draw time the affine map from the shape's
-points at load time to its current points is fitted and applied, so moves,
-scales, rotations, flips and puppet rigging all carry the gradient along.
+Those fills are a fallback. Each shape also remembers its exact gradient and
+paints it as Illustrator and browsers do: every stop, the focal point and
+``gradientTransform``. The gradient follows the shape: at draw time the affine
+map from the shape's points at load time to its current points is fitted and
+applied, so moves, scales, rotations, flips and puppet rigging all carry the
+gradient along. How it is painted depends on the Manim version:
+
+* Manim 0.22 draws with a Cairo ``Camera``, which is patched
+  (:func:`install_camera_gradients`) to paint a real Cairo linear or radial
+  gradient;
+* later Manim colours paths with *paints*. The shape gets a
+  :class:`SVGGradientPaint`, which resolves, from the shape's current points,
+  to an exact linear gradient or, for a radial one, to a colour field (a small
+  image of the gradient) laid over the shape. Every renderer draws those.
 
 :class:`~manim_puppet.svg_tree.LayeredSVG` always uses this.
 :func:`enable_svg_gradients` also patches Manim's own :class:`SVGMobject`
@@ -35,11 +42,22 @@ import numpy as np
 import svgelements as se
 from manim import Camera, ManimColor, SVGMobject, VMobject
 
-__all__ = ["enable_svg_gradients", "disable_svg_gradients", "install_camera_gradients",
+try:   # Manim after 0.22: colours are paints
+    from manim.appearance.paint import ColorField, LinearGradient, Paint, SolidColor
+    from manim.renderer.snapshot import RColorField, RLinearGradient
+except ImportError:   # Manim 0.22
+    Paint = None
+
+#: Whether this Manim colours paths with paints (``mob.fill``) rather than rgbas.
+PAINTS = Paint is not None
+
+__all__ = ["SVGGradientPaint", "PAINTS", "enable_svg_gradients", "disable_svg_gradients", "install_camera_gradients",
            "read_svg_gradients",
            "gradients_from_tree", "apply_svg_gradient", "gradient_id", "finish_gradients"]
 
 _SAMPLES = 9  # colours per gradient fill
+_RESAMPLE = 65   # evenly spaced stops of an exact linear gradient (paints)
+_FIELD = 64      # texels along the longer side of a radial gradient's field (paints)
 _current: ContextVar[dict | None] = ContextVar("_pp_current_gradients", default=None)
 _original: dict = {}
 
@@ -241,12 +259,201 @@ def base_fill_opacity(shape) -> float:
 
 
 def finish_gradients(mobject) -> None:
-    """Flip stored directions from SVG (y down) into Manim coordinates (y up)."""
+    """Flip stored directions from SVG (y down) into Manim coordinates (y up),
+    and, with paints, give each shape its exact gradient."""
     for mob in mobject.get_family():
         d = getattr(mob, "_svg_gradient_direction", None)
         if d is not None:
-            mob.set_sheen_direction(np.array([d[0], -d[1], 0.0]), family=False)
+            d = np.array([d[0], -d[1], 0.0])
+            if not PAINTS:
+                mob.set_sheen_direction(d, family=False)
+            elif isinstance(mob.fill, LinearGradient):
+                mob.fill = mob.fill.with_direction(d)
             del mob._svg_gradient_direction
+        record = getattr(mob, "_svg_paint", None)
+        if PAINTS and record is not None and not isinstance(mob.fill, SVGGradientPaint):
+            mob.fill = SVGGradientPaint(record, mob.fill)
+
+
+def resplit_gradient(mob, split) -> None:
+    """Keep ``mob``'s gradient exact after its curves were split into more
+    pieces: ``split`` splits the gradient's load-time points the same way."""
+    record = getattr(mob, "_svg_paint", None)
+    if record is None:
+        return
+    record["ref"] = np.asarray(split(record["ref"]), dtype=float)
+    paint = mob.__dict__.get("fill") if PAINTS else None
+    if PAINTS and isinstance(paint, SVGGradientPaint):
+        mob.fill = paint._replace(_ref=record["ref"])
+
+
+# --------------------------------------------------------------------------- paints (Manim > 0.22)
+def _stop_table(offsets, rgb, alphas, t):
+    """RGBA at parameters ``t`` (padded at the ends, like SVG's default spread)."""
+    t = np.clip(np.asarray(t, dtype=float), 0.0, 1.0)
+    cols = [np.interp(t, offsets, rgb[:, k]) for k in range(3)]
+    return np.stack([*cols, np.interp(t, offsets, alphas)], axis=-1)
+
+
+def _radial_t(u, f, c, r):
+    """Gradient parameter of points ``u`` (n, 2) for a radial gradient with focal
+    point ``f``, centre ``c`` and radius ``r`` (the circles centred on f + t(c - f)
+    with radius t r, as SVG and Cairo define it)."""
+    d = u - f
+    e = np.asarray(c, float) - f
+    de = d @ e
+    dd = (d * d).sum(1)
+    a = e @ e - r * r
+    if abs(a) < 1e-12:
+        return np.where(de > 1e-12, dd / (2 * np.maximum(de, 1e-12)), np.inf)
+    disc = np.sqrt(np.maximum(de * de - a * dd, 0.0))
+    return np.maximum((de + disc) / a, (de - disc) / a)
+
+
+if PAINTS:
+    class SVGGradientPaint(Paint):
+        """An SVG linear or radial gradient as a Manim paint.
+
+        ``resolve`` fits the affine map from the shape's points at load time to
+        the points it is drawn with, then gives the renderer an exact linear
+        gradient, or a colour field holding the radial gradient, carried by that
+        map. A shape whose points no longer match (reshaped by a Transform) is
+        painted with ``fallback``, the sampled approximation.
+
+        The colour stops (``rgbas``) are the SVG stops, so a shape's opacities can
+        be read, set per stop and restored exactly.
+        """
+
+        __slots__ = ("_kind", "_offsets", "_rgb", "_base", "_alphas", "_G", "_geom",
+                     "_ref", "_fallback", "_field", "_corners")
+        _not_value = Paint._not_value | {"_field", "_corners"}
+
+        def __init__(self, record: dict, fallback: Paint):
+            stops = record["stops"]
+            base = np.array([record["base"] * op for _, _, op in stops], dtype=float)
+            values = dict(
+                _kind=record["kind"],
+                _offsets=np.array([o for o, _, _ in stops], dtype=float),
+                _rgb=np.array([c for _, c, _ in stops], dtype=float).reshape(-1, 3),
+                _base=base, _alphas=base.copy(),
+                _G=np.asarray(record["G"], dtype=float),
+                _geom=np.asarray(record["geom"], dtype=float),
+                _ref=np.asarray(record["ref"], dtype=float),
+            )
+            for k, v in values.items():
+                if isinstance(v, np.ndarray):
+                    v.flags.writeable = False
+                object.__setattr__(self, k, v)
+            object.__setattr__(self, "_fallback", fallback)
+            field = corners = None
+            if self._kind == "radialGradient" and len(self._ref) >= 3:
+                field, corners = self._make_field()
+            object.__setattr__(self, "_field", field)
+            object.__setattr__(self, "_corners", corners)
+
+        def _replace(self, **changes) -> "SVGGradientPaint":
+            new = object.__new__(type(self))
+            for name in self.__slots__:
+                value = changes.get(name, getattr(self, name))
+                if isinstance(value, np.ndarray) and name in changes:
+                    value = value.copy()
+                    value.flags.writeable = False
+                object.__setattr__(new, name, value)
+            return new
+
+        # -- colours ----------------------------------------------------------
+        @property
+        def rgbas(self):
+            out = np.column_stack([self._rgb, self._alphas])
+            out.flags.writeable = False
+            return out
+
+        def with_opacity(self, opacity) -> "SVGGradientPaint":
+            n = len(self._alphas)
+            if np.ndim(opacity) == 0:
+                a = np.full(n, float(opacity))
+            else:
+                a = np.array([0.0 if o is None else float(o) for o in opacity])
+                if len(a) != n:   # another number of stops: spread them over ours
+                    a = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, max(len(a), 1)),
+                                  a if len(a) else [0.0])
+            return self._replace(_alphas=a)
+
+        def with_colors(self, colors) -> Paint:
+            """New colours replace the gradient with Manim's own paint."""
+            cols = ["#000000" if c is None else c for c in colors]
+            if len(cols) == 1:
+                return SolidColor(cols[0], opacity=float(self._alphas.max(initial=0.0)))
+            direction = getattr(self._fallback, "direction", None)
+            return LinearGradient(cols, opacities=float(self._alphas.max(initial=0.0)),
+                                  **({} if direction is None else {"direction": direction}))
+
+        def _scale(self) -> float:
+            """Current opacity relative to the opacity at load time."""
+            top = float(self._base.max(initial=0.0))
+            return float(self._alphas.max(initial=0.0)) / top if top > 0 else 0.0
+
+        def interpolate(self, end, alpha):
+            if (isinstance(end, SVGGradientPaint) and end._kind == self._kind
+                    and np.array_equal(end._offsets, self._offsets)
+                    and np.array_equal(end._G, self._G) and np.array_equal(end._ref, self._ref)):
+                return self._replace(_alphas=self._alphas + (end._alphas - self._alphas) * alpha,
+                                     _rgb=self._rgb + (end._rgb - self._rgb) * alpha)
+            return Paint.interpolate(self, end, alpha)
+
+        # -- drawing ----------------------------------------------------------
+        def _make_field(self):
+            """The radial gradient sampled over the shape's box (svg coordinates)."""
+            lo, hi = self._ref.min(0), self._ref.max(0)
+            pad = 0.02 * (hi - lo) + 1e-9
+            lo, hi = lo - pad, hi + pad
+            w, h = hi - lo
+            cols = max(2, int(round(_FIELD * w / max(w, h))))
+            rows = max(2, int(round(_FIELD * h / max(w, h))))
+            jj, ii = np.meshgrid((np.arange(cols) + 0.5) / cols, (np.arange(rows) + 0.5) / rows)
+            q = np.stack([lo[0] + jj.ravel() * w, lo[1] + ii.ravel() * h, np.ones(jj.size)])
+            u = (np.linalg.inv(self._G) @ q)[:2].T          # svg -> gradient space
+            fx, fy, cx, cy, r = self._geom
+            t = _radial_t(u, np.array([fx, fy]), np.array([cx, cy]), r)
+            grid = _stop_table(self._offsets, self._rgb, self._base, t).reshape(rows, cols, 4)
+            corners = np.array([[lo[0], lo[1]], [hi[0], lo[1]], [lo[0], hi[1]]])
+            return ColorField(np.clip(grid, 0, 1), np.c_[corners, np.zeros(3)]), corners
+
+        def _fallback_resolve(self, points):
+            fb = self._fallback
+            k = self._scale()
+            return fb.with_opacity((np.asarray(fb.opacities) * k).tolist()).resolve(points)
+
+        def resolve(self, points):
+            pts = np.asarray(points, dtype=float)
+            if len(pts) != len(self._ref) or len(pts) < 3:
+                return self._fallback_resolve(points)
+            X = np.hstack([self._ref, np.ones((len(pts), 1))])
+            A, *_ = np.linalg.lstsq(X, pts[:, :2], rcond=None)
+            S = np.vstack([A.T, [0.0, 0.0, 1.0]])          # svg at load time -> scene
+            M = S @ self._G                                # gradient space -> scene
+            if abs(np.linalg.det(M[:2, :2])) < 1e-18:
+                return self._fallback_resolve(points)
+            z = float(pts[:, 2].mean())
+            if self._kind == "linearGradient":
+                x1, y1, x2, y2 = self._geom
+                p1, d = np.array([x1, y1]), np.array([x2 - x1, y2 - y1])
+                if d @ d < 1e-18:
+                    return self._fallback_resolve(points)
+                w = d / (d @ d)                            # t(u) = w . (u - p1)
+                g = np.linalg.inv(M)[:2, :2].T @ w         # t changes along g in the scene
+                start = (M @ np.r_[p1, 1.0])[:2]
+                end = start + g / (g @ g)
+                rgbas = _stop_table(self._offsets, self._rgb, self._alphas,
+                                    np.linspace(0, 1, _RESAMPLE))
+                return RLinearGradient(np.r_[start, z], np.r_[end, z], np.clip(rgbas, 0, 1))
+            if self._field is None:
+                return self._fallback_resolve(points)
+            c = (S @ np.c_[self._corners, np.ones(3)].T)[:2].T
+            return RColorField(self._field.grid, np.c_[c, np.full(3, z)],
+                               min(self._scale(), 1.0), self._field.grid_id)
+else:
+    SVGGradientPaint = None
 
 
 # --------------------------------------------------------------------------- exact painting
@@ -298,6 +505,8 @@ def install_camera_gradients():
 
     Only shapes given a gradient by this module are affected.
     """
+    if PAINTS:
+        return   # paints draw the gradients (SVGGradientPaint); no camera to patch
     if not _camera_original:
         _camera_original["apply_fill"] = Camera.apply_fill
         Camera.apply_fill = _apply_fill

@@ -27,18 +27,41 @@ GRADIENT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://ww
 </svg>"""
 
 
+def _pixels(mob, px=200, units=4.0):
+    """``mob`` drawn on white, ``units`` across, as an RGB array (any Manim version)."""
+    from manim import tempconfig
+    from manim_puppet.svg_gradients import PAINTS
+
+    with tempconfig({"pixel_width": px, "pixel_height": px, "frame_width": units,
+                     "frame_height": units, "background_color": "#ffffff"}):
+        if PAINTS:
+            return np.asarray(mob.get_image().convert("RGB"), dtype=float)
+        from manim import Camera   # Manim 0.22's get_image() does not import it
+
+        cam = Camera()
+        cam.capture_mobject(mob)
+        return cam.pixel_array[:, :, :3].astype(float)
+
+
 def test_svg_gradients_are_drawn(tmp_path):
     f = tmp_path / "g.svg"
     f.write_text(GRADIENT_SVG)
-    svg = LayeredSVG(f)
-    box = svg.nodes["box"].mobjects[0]
-    rgb = [c.to_rgb() for c in box.get_fill_colors()]
-    assert len(rgb) > 2                                   # a gradient, not one colour
-    assert rgb[0][0] > 0.9 and rgb[-1][2] > 0.9           # red ... blue
-    assert box.sheen_direction[0] > 0.99                  # left to right
-    shade = svg.nodes["shade"].mobjects[0]
-    a = shade.get_fill_opacities()
-    assert a[0] > a[-1] and a[-1] < 0.5                   # fades away from the centre
+    svg = LayeredSVG(f, height=4)
+    svg.move_to([0, 0, 0])
+    img = _pixels(svg)                                    # the art spans svg 0..90
+
+    def at(x, y):
+        return img[round(y * 200 / 90), round(x * 200 / 90)]
+
+    assert at(1, 20)[0] > 230 and at(1, 20)[2] < 30       # red on the left
+    assert at(39, 20)[2] > 230 and at(39, 20)[0] < 30     # blue on the right
+    mid = at(20, 20)
+    assert 100 < mid[0] < 160 and 100 < mid[2] < 160      # halfway between
+    assert abs(at(20, 2)[0] - at(20, 38)[0]) < 6          # nothing changes up and down
+    # the radial glow fades away from its centre at svg (10, 50), radius 80
+    shade = [at(x, 52)[0] for x in (52, 70, 88)]
+    assert shade[0] < shade[1] < shade[2]
+    assert 110 < shade[0] < 160 and shade[2] > 240
 
 
 RADIAL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
@@ -51,17 +74,12 @@ RADIAL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 
 
 def test_radial_gradients_are_painted_exactly(tmp_path):
-    """The camera paints SVG gradients with Cairo, ellipse transform included."""
-    from manim import Camera
-
+    """SVG gradients are painted exactly, ellipse transform included."""
     f = tmp_path / "r.svg"
     f.write_text(RADIAL_SVG)
     svg = LayeredSVG(f, height=4)
     svg.move_to([0, 0, 0])
-    cam = Camera(pixel_width=200, pixel_height=200, frame_width=4, frame_height=4,
-                 background_color="#ffffff")
-    cam.capture_mobject(svg)
-    px = cam.pixel_array[:, :, 0].astype(float)          # 2 px per svg unit
+    px = _pixels(svg)[:, :, 0]                            # 2 px per svg unit
 
     def at(x, y):
         return px[round(2 * y), round(2 * x)]
@@ -70,6 +88,42 @@ def test_radial_gradients_are_painted_exactly(tmp_path):
     assert 90 < at(72, 50) < 170                         # halfway through the fade (x radius 30)
     assert at(50, 61) > 90                               # y radius is only 15
     assert at(85, 50) > 250 and at(5, 5) > 250           # fully transparent outside
+
+
+def test_gradients_turn_with_their_shape(tmp_path):
+    """A rotated shape carries its gradient: the wide ellipse stands upright."""
+    from manim import PI
+
+    f = tmp_path / "r.svg"
+    f.write_text(RADIAL_SVG)
+    svg = LayeredSVG(f, height=4)
+    svg.move_to([0, 0, 0]).rotate(PI / 2)
+    px = _pixels(svg)[:, :, 0]
+
+    def at(x, y):
+        return px[round(2 * y), round(2 * x)]
+
+    assert 90 < at(50, 72) < 170 and 90 < at(50, 28) < 170   # long axis now vertical
+    assert at(61, 50) > 90 and at(39, 50) > 90               # short axis horizontal
+    assert at(50, 50) < 10
+
+
+def test_subdivided_shapes_keep_exact_gradients(tmp_path):
+    """Mesh layers split curves so they can bend; the gradient stays exact."""
+    from manim_puppet.deform import split_counts, subdivide
+    from manim_puppet.svg_gradients import resplit_gradient
+
+    f = tmp_path / "r.svg"
+    f.write_text(RADIAL_SVG)
+    svg = LayeredSVG(f, height=4)
+    svg.move_to([0, 0, 0])
+    before = _pixels(svg)
+    m = svg.nodes["r"].mobjects[0]
+    counts = split_counts(m.points, 0.3)
+    m.points = subdivide(m.points, 0, counts)
+    resplit_gradient(m, lambda ref: subdivide(ref, 0, counts))
+    assert len(m.points) > 4 * len(counts)
+    assert np.abs(_pixels(svg) - before).max() <= 3
 
 
 def test_illustrator_radials_use_the_unit_circle():

@@ -104,6 +104,14 @@ Each SVG group is a layer. Groups are named by `inkscape:label`, by Illustrator'
 
 **Handles** are small shapes that mark joints. They are hidden when rendered. The recognised names are `Left/Right Shoulder, Elbow, Wrist, Hip, Knee, Ankle`, anything ending in `Origin` or `Pivot`, and anything listed under `handles` in `puppet.toml`. If a joint has no handle, the segment's pivot is used. The studio's [rigging editor](#recording-studio) can move handles and add new ones.
 
+### Gradients
+
+Linear and radial SVG gradients (`<linearGradient>`, `<radialGradient>`) are painted exactly as browsers and Illustrator draw them, with every stop, the focal point and `gradientTransform`. Manim on its own draws such fills as black. A gradient moves, turns, scales and bends with its shape as the puppet moves, and fades with it.
+
+This works with Manim 0.22 and with the next Manim, which colours shapes with *paints*. On the next Manim, a radial gradient is drawn as a colour field, a small image of the gradient laid over its shape. Manim draws colour fields only under a flat camera, so a puppet with radial gradients can't be fixed in the frame or shown in a `ThreeDScene` there.
+
+To give Manim's own `SVGMobject` the same gradients, call `manim_puppet.enable_svg_gradients()`.
+
 Run `manim-puppet inspect Name.pupp` to see what was recognised. The bundle's `puppet.toml` can rename layers, map visemes and add IK chains such as tails or tentacles. See [`ollie.pupp/puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp/puppet.toml), which rigs eight tentacles.
 
 ## Example avatar: Sam

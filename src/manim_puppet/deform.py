@@ -32,20 +32,30 @@ from scipy import sparse
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
+from .svg_gradients import resplit_gradient
+
 SUPERSAMPLE = 4  # mask pixels per mesh cell, per axis
 
 
 # --------------------------------------------------------------------------
 # artwork preparation
 # --------------------------------------------------------------------------
-def subdivide(points: np.ndarray, max_len: float) -> np.ndarray:
-    """Split cubic Beziers (Manim's 4-point layout) so no piece is longer than ``max_len``."""
-    if len(points) < 4 or max_len <= 0:
+def split_counts(points: np.ndarray, max_len: float) -> list[int]:
+    """How many pieces :func:`subdivide` cuts each cubic of ``points`` into."""
+    quads = points.reshape(-1, 4, points.shape[1])
+    return [max(1, int(np.ceil(np.linalg.norm(np.diff(q, axis=0), axis=1).sum() / max_len)))
+            for q in quads]
+
+
+def subdivide(points: np.ndarray, max_len: float, counts: list[int] | None = None) -> np.ndarray:
+    """Split cubic Beziers (Manim's 4-point layout) so no piece is longer than ``max_len``,
+    or into ``counts`` pieces each (to split other points of the same curves alike)."""
+    if len(points) < 4 or (counts is None and max_len <= 0):
         return points
+    if counts is None:
+        counts = split_counts(points, max_len)
     out = []
-    for quad in points.reshape(-1, 4, points.shape[1]):
-        length = np.linalg.norm(np.diff(quad, axis=0), axis=1).sum()
-        k = max(1, int(np.ceil(length / max_len)))
+    for quad, k in zip(points.reshape(-1, 4, points.shape[1]), counts):
         if k == 1:
             out.append(quad)
         else:
@@ -257,8 +267,10 @@ class LayerMesh:
         cell = max(hi - lo) / resolution
         for m in mobjects:  # let long straight edges bend
             if len(m._pp_rest):
-                m._pp_rest = subdivide(m._pp_rest, cell * 0.75)
+                counts = split_counts(m._pp_rest, cell * 0.75)
+                m._pp_rest = subdivide(m._pp_rest, 0, counts)
                 m.points = m._pp_rest.copy()
+                resplit_gradient(m, lambda ref: subdivide(ref, 0, counts))
         max_stroke = max((m.get_stroke_width() * 0.01 for m in mask_mobjects), default=0)
         origin = lo - cell - max_stroke
         span = hi - lo + 2 * (cell + max_stroke)

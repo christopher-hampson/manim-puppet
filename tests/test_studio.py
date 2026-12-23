@@ -103,5 +103,7 @@ def test_server(studio):
             urllib.request.urlopen(bad)
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(url + "takes/..%2F..%2Fetc%2Fpasswd")
+        report = json.loads(urllib.request.urlopen(url + "api/check").read())
+        assert report["ok"] and report["issues"] == [] and report["found"]["limbs"]
     finally:
         httpd.shutdown()

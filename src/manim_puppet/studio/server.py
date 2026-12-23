@@ -97,6 +97,8 @@ def _handler(studio: Studio):
                 return self._json(studio.status())
             if path == "/api/takes":
                 return self._json(studio.takes())
+            if path == "/api/check":
+                return self._json(studio.check_rig())
             if path == "/api/rig":
                 return self._json({**studio.rig, "version": studio.rig_version})
             m = re.match(r"^/api/takes/([a-z0-9_-]+)/data$", path)

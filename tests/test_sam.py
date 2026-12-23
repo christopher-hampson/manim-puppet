@@ -16,7 +16,7 @@ def sam():
 
 
 def _visible(p, name):
-    return any(m.fill_rgbas[:, 3].max(initial=0) > 0 for m in p.layer(name))
+    return any(max(m.get_fill_opacities(), default=0) > 0 for m in p.layer(name))
 
 
 def test_rig(sam):
@@ -38,7 +38,7 @@ def test_views_and_visemes(sam):
     p.set_pose(head_turn=0, viseme="Oh")
     frontal_mouth = next(iter(p.mouths))
     shown = [c for c in p.nodes[frontal_mouth].children
-             if p.nodes[c].name == "Oh" and any(m.fill_rgbas[:, 3].max(initial=0) > 0
+             if p.nodes[c].name == "Oh" and any(max(m.get_fill_opacities(), default=0) > 0
                                                 for m in p.tree.mobjects_of(c))]
     assert shown
 

@@ -134,8 +134,9 @@ class Puppet(VGroup):
                 self._leaves.append(mob)
                 mob._pp_owner = key
                 mob._pp_rest = mob.points.copy()
-                mob._pp_fill = mob.fill_rgbas.copy()
-                mob._pp_stroke = mob.stroke_rgbas.copy()
+                # rest opacities, one per colour stop (gradients have several)
+                mob._pp_fill = np.array(mob.get_fill_opacities(), dtype=float)
+                mob._pp_stroke = np.array(mob.get_stroke_opacities(), dtype=float)
                 mob._pp_visible = True
         self._bounds_cache: dict = {}
         self._default_hidden = {k for k, n in self.nodes.items() if n.hidden}
@@ -320,9 +321,9 @@ class Puppet(VGroup):
                     self._handle_at[key] = self._rig_moves[n]
                 if not show:
                     for mob in node.mobjects:
-                        mob._pp_fill[:, 3] = 0
-                        mob._pp_stroke[:, 3] = 0
-                        mob.set_fill(opacity=0).set_stroke(opacity=0)
+                        mob._pp_fill[:] = 0
+                        mob._pp_stroke[:] = 0
+                        mob.set_fill(opacity=0, family=False).set_stroke(opacity=0, family=False)
         missing = sorted(set(self._rig_moves) - set(self.handles))
         if missing:
             raise ValueError(f"[rig.handles]: no handle called {', '.join(missing)}")
@@ -1352,13 +1353,12 @@ class Puppet(VGroup):
             visible = key not in hidden_all
             if visible != mob._pp_visible:
                 mob._pp_visible = visible
-                f = mob.fill_rgbas.copy()
-                s = mob.stroke_rgbas.copy()
-                if len(f) == len(mob._pp_fill):
-                    f[:, 3] = mob._pp_fill[:, 3] if visible else 0
-                if len(s) == len(mob._pp_stroke):
-                    s[:, 3] = mob._pp_stroke[:, 3] if visible else 0
-                mob.fill_rgbas, mob.stroke_rgbas = f, s
+                # hide by making transparent, so the family never changes shape;
+                # skip a shape whose stops were changed since loading
+                for rest, now, setter in ((mob._pp_fill, mob.get_fill_opacities(), mob.set_fill),
+                                          (mob._pp_stroke, mob.get_stroke_opacities(), mob.set_stroke)):
+                    if len(now) == len(rest):
+                        setter(opacity=list(rest) if visible else 0, family=False)
         return self
 
     def _deform_meshes(self, world) -> dict[int, np.ndarray]:

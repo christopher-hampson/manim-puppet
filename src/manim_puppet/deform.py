@@ -264,8 +264,8 @@ class LayerMesh:
         span = hi - lo + 2 * (cell + max_stroke)
         n = np.ceil(span / cell).astype(int) + 1
         pix = cell / SUPERSAMPLE
-        shapes = [(m._pp_rest, m._pp_fill[:, 3].max(initial=0) > 0,
-                   m.get_stroke_width() * 0.01 if m._pp_stroke[:, 3].max(initial=0) > 0 else 0)
+        shapes = [(m._pp_rest, m._pp_fill.max(initial=0) > 0,
+                   m.get_stroke_width() * 0.01 if m._pp_stroke.max(initial=0) > 0 else 0)
                   for m in mask_mobjects]
         mask = rasterize(shapes, origin, pix, (n[0] * SUPERSAMPLE, n[1] * SUPERSAMPLE))
         self.mask = mask

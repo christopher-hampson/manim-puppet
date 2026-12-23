@@ -32,12 +32,12 @@ def test_svg_gradients_are_drawn(tmp_path):
     f.write_text(GRADIENT_SVG)
     svg = LayeredSVG(f)
     box = svg.nodes["box"].mobjects[0]
-    rgba = box.fill_rgbas
-    assert len(rgba) > 2                                  # a gradient, not one colour
-    assert rgba[0][0] > 0.9 and rgba[-1][2] > 0.9         # red ... blue
+    rgb = [c.to_rgb() for c in box.get_fill_colors()]
+    assert len(rgb) > 2                                   # a gradient, not one colour
+    assert rgb[0][0] > 0.9 and rgb[-1][2] > 0.9           # red ... blue
     assert box.sheen_direction[0] > 0.99                  # left to right
     shade = svg.nodes["shade"].mobjects[0]
-    a = shade.fill_rgbas[:, 3]
+    a = shade.get_fill_opacities()
     assert a[0] > a[-1] and a[-1] < 0.5                   # fades away from the centre
 
 
@@ -126,7 +126,7 @@ def test_strength_scales_takes_only(sam):
 
 def test_view_threshold(sam):
     p = sam.copy()
-    vis = lambda name: any(m.fill_rgbas[:, 3].max(initial=0) > 0 for m in p.layer(name))
+    vis = lambda name: any(max(m.get_fill_opacities(), default=0) > 0 for m in p.layer(name))
     p.ranges["view_threshold"] = 0.9
     p.set_pose(head_turn=-0.8)
     assert vis("+Frontal")
@@ -249,7 +249,7 @@ def test_hand_swaps():
     def shown(name):
         k = p._swap_key(name)
         return [p.nodes[c].name for c in p.nodes[k].children
-                if any(m.fill_rgbas[0, 3] > 0 for kk in p.tree.descendants(c)
+                if any(m.get_fill_opacities()[0] > 0 for kk in p.tree.descendants(c)
                        for m in p.nodes[kk].mobjects if len(m.points))]
     assert shown("Left Hand") == ["Point"] and shown("Right Hand") == ["Open"]
 

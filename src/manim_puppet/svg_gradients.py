@@ -159,7 +159,7 @@ def _set_samples(mob, stops, d, ts, base_opacity):
 def _note_alpha(mob):
     paint = getattr(mob, "_svg_paint", None)
     if paint is not None:
-        paint["alpha_ref"] = float(mob.fill_rgbas[:, 3].max()) if len(mob.fill_rgbas) else 0.0
+        paint["alpha_ref"] = float(np.max(mob.get_fill_opacities(), initial=0.0))
 
 
 def apply_svg_gradient(mob: VMobject, grad: dict, base_opacity: float = 1.0) -> None:
@@ -265,7 +265,7 @@ def _pattern(camera, vmobject):
     M = np.vstack([A.T, [0.0, 0.0, 1.0]]) @ paint["G"]   # gradient space -> drawing
     if abs(np.linalg.det(M[:2, :2])) < 1e-18:
         return None
-    k = float(vmobject.fill_rgbas[:, 3].max()) / paint["alpha_ref"] if len(vmobject.fill_rgbas) else 0.0
+    k = float(np.max(vmobject.get_fill_opacities(), initial=0.0)) / paint["alpha_ref"]
     if paint["kind"] == "linearGradient":
         pat = cairo.LinearGradient(*paint["geom"])
     else:

@@ -82,7 +82,7 @@ def test_mesh_limb_reaches_and_restores(ollie):
 def test_shared_mesh_bends_one_tentacle_only(ollie):
     """Pinning one back tentacle leaves the other three in that layer where they were."""
     layer = ollie.find("Back Tentacles")
-    art = [m for m in ollie.tree.mobjects_of(layer) if m._pp_fill[:, 3].max() > 0]
+    art = [m for m in ollie.tree.mobjects_of(layer) if m._pp_fill.max() > 0]
     before = [m.points.copy() for m in art]
     ollie.pin("back_4", _root(ollie, "back_4") + np.array([1.4, 1.0, 0]))
     after = [m.points.copy() for m in art]

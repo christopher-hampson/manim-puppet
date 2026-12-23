@@ -92,9 +92,9 @@ def test_import_puppet_archive(tmp_path):
     assert set(p.visemes) == {"Neutral", "Aa"}
     assert "right_arm" in p.limbs and p.limbs["right_arm"].mesh is not None
     aa = p.layer("Aa")[0]
-    assert aa.fill_rgbas[:, 3].max() == 0          # hidden by default
+    assert max(aa.get_fill_opacities()) == 0          # hidden by default
     p.set_pose(viseme="Aa")
-    assert aa.fill_rgbas[:, 3].max() > 0
+    assert max(aa.get_fill_opacities()) > 0
     # the arm bends: pinning the hand moves it
     end = p.limb_rest_end("right_arm")
     p.pin("right_arm", end + np.array([-0.8, 0.8, 0]))

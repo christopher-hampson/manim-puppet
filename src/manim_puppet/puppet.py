@@ -747,7 +747,7 @@ class Puppet(VGroup):
 
     # ------------------------------------------------------------ body follow
     BODY_DEFAULTS = {"follow": 0.0, "follow_tilt": 0.0, "follow_turn": 0.0,
-                     "lag": 0.0, "shoulder_lift": 0.0, "neck": 0.08}
+                     "lag": 0.0, "shoulder_lift": 0.0, "neck": 0.08, "neck_stretch": 0.05}
 
     def _setup_body(self, cfg: dict):
         """Torso that follows the head and shrugs with raised arms (``[body]``).
@@ -757,6 +757,9 @@ class Puppet(VGroup):
         ``follow`` (position) and ``follow_tilt`` (angle), lagging by
         ``lag`` seconds. ``shoulder_lift`` (head heights) raises the
         jacket's shoulder and the arm's root as the arm is lifted.
+        ``neck_stretch`` (head heights) is the furthest the head gets from
+        where the shoulders hold it (see :meth:`_head_offset`); 0 turns the
+        limit off.
         """
         unknown = set(cfg) - set(self.BODY_DEFAULTS) - {"layers"}
         if unknown:
@@ -843,6 +846,39 @@ class Puppet(VGroup):
         return np.array([(b["follow"] * pose.head_x + b["follow_turn"] * 0.08 * pose.head_turn) * H,
                          b["follow"] * pose.head_y * H,
                          np.radians(b["follow_tilt"] * pose.head_tilt)])
+
+    def _head_offset(self, pose: Pose, piv: np.ndarray) -> np.ndarray:
+        """How far the head's pivot moves: the pose's ``head_x``/``head_y``,
+        carried by the shoulders as they lean, and kept within ``neck_stretch``
+        of where the shoulders hold it.
+
+        A leaning chest turns about the hips, so the shoulders (and the base
+        of the neck) swing sideways; the head goes with them, as the arms do.
+        Otherwise the neck would bend away from the head to cover the
+        difference. What remains between head and shoulders (the part of the
+        head's move the body does not follow, and the body's lag) is what the
+        neck stretches over; past half of ``neck_stretch`` it eases off
+        towards the limit."""
+        H = self.head_size
+        move = np.array([pose.head_x, pose.head_y]) * H
+        if not self._body_keys or not np.any(self._sway):
+            held = np.zeros(2)          # the shoulders are where they were drawn
+        else:
+            dx, dy, th = self._sway
+            w = float(self._body_weight(piv[1]))
+            hips = self._body_frame[0]
+            lean = _apply(ik.rotation_about(th * w, hips), piv[:2]) - piv[:2]
+            move = move + lean
+            held = lean + np.array([dx, dy]) * w
+        limit = self.body["neck_stretch"] * H
+        if limit <= 0 or not getattr(self, "_neck", None):
+            return move
+        gap = move - held
+        n = float(np.hypot(*gap))
+        knee = 0.5 * limit
+        if n > knee:
+            gap *= (knee + (limit - knee) * np.tanh((n - knee) / (limit - knee))) / n
+        return held + gap
 
     def _sway_points(self, pts: np.ndarray) -> np.ndarray:
         """Bend (N, 2) rest-frame points by the current sway."""
@@ -1144,7 +1180,7 @@ class Puppet(VGroup):
             add(R["body"], body_M)
         if "head" in R:
             piv = self.pivot(R["head"])
-            add(R["head"], _T(np.array([pose.head_x, pose.head_y]) * H)
+            add(R["head"], _T(self._head_offset(pose, piv))
                 @ ik.rotation_about(np.radians(pose.head_tilt), piv)
                 @ _S(pose.head_scale, pose.head_scale, piv))
         if self._breath and pose.breathe:

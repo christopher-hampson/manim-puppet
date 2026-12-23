@@ -78,6 +78,7 @@ const PROPS = [
     ["Follow turn", "body.follow_turn", 0, 1, 0.05, "pct"],
     ["Lag (seconds)", "body.lag", 0, 0.5, 0.01, "num"],
     ["Shoulder lift", "body.shoulder_lift", 0, 0.15, 0.005, "num"],
+    ["Neck stretch", "body.neck_stretch", 0, 0.15, 0.005, "num"],
   ]},
   {title: "Arms (body tracking)", toggle: "arms.enabled", items: [
     ["Strength", "arms.strength", 0, 1.5, 0.05, "pct"],

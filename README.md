@@ -465,6 +465,36 @@ neck_stretch = 0.05
 
 * `neck_stretch` limits how far the head gets from where the shoulders hold it, in head heights (the default is 0.05; 0 turns the limit off). This is the part of the head's move the body doesn't follow, plus the body's lag. Small moves are untouched; past half the limit the head eases off towards it, so the neck never stretches far.
 
+## Fading a puppet
+
+Manim's `FadeOut` and `set_opacity` make every shape transparent on its own,
+so a fading puppet shows its insides: the neck through the chin, the shirt
+through the sleeves, and the hidden mouths, hands and handles. Importing
+`manim_puppet` patches Manim so that a group fades as one picture, like a
+layer's opacity in a drawing program:
+
+* `FadeIn` and `FadeOut` fade what they are given as one picture (with or
+  without `shift`, `scale` or `target_position`);
+* `set_opacity` on anything with submobjects (a puppet, a `VGroup`, `Text`,
+  `MathTex`) sets the opacity of the whole group, and animates with
+  `.animate.set_opacity(...)`.
+
+```python
+self.play(FadeOut(puppet))
+self.play(puppet.animate.set_opacity(0.4))
+```
+
+It is also faster for a puppet: a plain fade changes one number a frame
+instead of the colour of a thousand shapes (about half the render time).
+
+What stays as before: `set_opacity` on a single shape or with
+`family=False`, Manim's own internal calls, fades with a `lag_ratio`, and the
+OpenGL renderer. `mob.set_member_opacity(x)` is the old `set_opacity` and
+`FadeOut(mob, group=False)` the old fade. Opacities of nested groups multiply,
+as layers in layers do. Set `MANIM_GROUP_OPACITY=0` before the import to
+leave Manim unpatched. The patch lives in `manim_puppet.group_opacity` and
+works with the Cairo renderer of Manim 0.22 and of the Manim after it.
+
 ## Development
 
 ```bash

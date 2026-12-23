@@ -38,7 +38,7 @@ class OllieDemo(Scene):
         # talk, while one front tentacle waves
         voice = ollie.audio("hello")
         self.add_sound(str(voice))
-        t0 = self.renderer.time
+        t0 = self.time
         line = ollie.perform(lipsync=lipsync_cached(voice),
                       motion=ollie.take("hello").scaled(head_tilt=0.6))
         root = ollie.to_scene(np.array([*ollie.limbs["front_1"].rest_joints[0], 0.0]))
@@ -55,7 +55,7 @@ class OllieDemo(Scene):
         self.play(Reach(ollie, "back_4", root + RIGHT * 1.9 + UP * 0.4), run_time=0.4)
         self.play(Reach(ollie, "back_4", root + RIGHT * 1.5 + UP * 1.1), run_time=0.4)
         self.play(ReleaseLimb(ollie, "back_4"), run_time=0.6)
-        self.wait(max(0.0, t0 + line - self.renderer.time))  # let the line finish
+        self.wait(max(0.0, t0 + line - self.time))  # let the line finish
         ollie.stop()
 
         # pick up a star with one tentacle and lift it overhead

@@ -451,15 +451,19 @@ shoulder_lift = 0.07 # jacket shoulder rises as an arm is raised (head heights)
 
 The chest layers (the breathing layers) bend from the hips instead of moving as one piece, so the hem stays on the hips and the legs stay planted. Arms ride the shoulders, and raised arms lift the shoulder they hang from. You can also set these with `puppet.set_body(...)`, or with the *Body* sliders in the studio.
 
-**The head stays on the neck.** The neck is often drawn as part of the body, beside the head layer rather than inside it. Two things keep the two joined:
+**The head stays on the neck.** The neck is often drawn as part of the body, beside the head layer rather than inside it. These things keep the two joined without stretching the neck:
 
 * `body_x`, `body_y` and `body_tilt` move the head with the body, even when the head layer isn't inside the body layer.
+* The head rides the shoulders as they lean. A tilt leans the chest from the hips, which swings the shoulders sideways; the head goes with them, as the arms do, instead of leaving the neck to cover the difference.
 * The neck bends to meet the head. The part of the neck that tucks up behind the head moves with the head, and the part above the collar blends from the body to the head. Collars and shirts around it keep their shape. `neck` sets how tall the bending part is, in head heights (the default is 0.08; 0 turns it off):
 
 ```toml
 [body]
 neck = 0.08
+neck_stretch = 0.05
 ```
+
+* `neck_stretch` limits how far the head gets from where the shoulders hold it, in head heights (the default is 0.05; 0 turns the limit off). This is the part of the head's move the body doesn't follow, plus the body's lag. Small moves are untouched; past half the limit the head eases off towards it, so the neck never stretches far.
 
 ## Development
 

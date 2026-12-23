@@ -1173,6 +1173,13 @@ class Studio:
                 "visemes": [[round(t, 3), v] for t, v in take.visemes.keys] if take.visemes else [],
                 "waveform": wave_peaks, "waveform_rate": 50}
 
+    def check_rig(self) -> dict:
+        """``manim-puppet check`` on the puppet as saved: what is missing,
+        misnamed or misplaced (see :mod:`manim_puppet.check`)."""
+        from ..check import check
+
+        return check(self.puppet_path).to_dict()
+
     def save_settings_to_puppet(self) -> Path:
         """Write strengths, limits, turner and breathing to the puppet's ``.toml``."""
         if self.settings_path.suffix.lower() != ".toml":

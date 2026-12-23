@@ -538,9 +538,28 @@ async function loadRig() {
   if (RIG.handle && !(RIG.handle in RIG.data.handles)) RIG.handle = null;
   buildRigPanel();
   drawOverlay();
+  checkRig();
 }
 
 function rigHelp(text) { $("rigHelp").textContent = text; }
+
+// "manim-puppet check" on the saved puppet, shown under the layers
+async function checkRig() {
+  const box = $("rigCheck");
+  box.innerHTML = "<i>checking…</i>";
+  try {
+    const d = await (await fetch("/api/check")).json();
+    const n = lv => d.issues.filter(i => i.level === lv).length;
+    const rows = d.issues.map(i => `<div class="is ${i.level}"><span class="lv">${i.level}</span>`
+      + (i.where ? `<b>${escapeHtml(i.where)}</b>: ` : "") + escapeHtml(i.message)
+      + (i.hint ? `<div class="hint">${escapeHtml(i.hint)}</div>` : "") + "</div>").join("");
+    box.innerHTML = d.issues.length
+      ? `<div>${n("error")} errors, ${n("warning")} warnings, ${n("note")} notes</div>${rows}`
+      : `<div class="okmsg">The rig looks complete.</div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="is error"><span class="lv">error</span>could not check: ${escapeHtml(String(e))}</div>`;
+  }
+}
 
 function setRigMode(mode) {
   RIG.mode = mode; RIG.chain = []; RIG.segments = [];
@@ -714,6 +733,7 @@ $("rigAddHandle").onclick = () => {
 };
 $("rigNewLimb").onclick = () => setRigMode("chain");
 $("rigCancel").onclick = () => setRigMode(null);
+$("rigCheckBtn").onclick = () => checkRig();
 $("rigResetHandle").onclick = () => cmd("rig_reset_handle", {name: RIG.handle});
 
 // ---------------------------------------------------------------- dragger

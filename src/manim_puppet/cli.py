@@ -1,6 +1,7 @@
 """``manim-puppet`` command line.
 
     manim-puppet inspect Character.pupp
+    manim-puppet check Character.pupp            # what is missing, misnamed or misplaced
     manim-puppet lipsync voice.mp3 -o voice.visemes.json
     manim-puppet record -o take1.json            # webcam 0
     manim-puppet record --video me.mp4 -o take1.json
@@ -24,6 +25,15 @@ def _inspect(args):
     from .puppet import Puppet
 
     print(Puppet(args.puppet).describe())
+
+
+def _check(args):
+    from .check import check
+
+    report = check(args.puppet)
+    print(report.to_json() if args.json else report)
+    if report.errors or (args.strict and report.warnings):
+        raise SystemExit(1)
 
 
 def _lipsync(args):
@@ -128,6 +138,12 @@ def main(argv=None):
     p = sub.add_parser("inspect", help="show what the puppet rig recognised in the artwork")
     p.add_argument("puppet", help=".pupp bundle (or an .svg / .toml puppet)")
     p.set_defaults(fn=_inspect)
+
+    p = sub.add_parser("check", help="check the rig: missing, misnamed or misplaced layers and handles")
+    p.add_argument("puppet", help=".pupp bundle (or an .svg / .toml puppet)")
+    p.add_argument("--strict", action="store_true", help="exit with an error on warnings too")
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.set_defaults(fn=_check)
 
     p = sub.add_parser("lipsync", help="analyse an audio file into visemes")
     p.add_argument("audio")

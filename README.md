@@ -114,6 +114,35 @@ To give Manim's own `SVGMobject` the same gradients, call `manim_puppet.enable_s
 
 Run `manim-puppet inspect Name.pupp` to see what was recognised. The bundle's `puppet.toml` can rename layers, map visemes and add IK chains such as tails or tentacles. See [`ollie.pupp/puppet.toml`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/ollie.pupp/puppet.toml), which rigs eight tentacles.
 
+### Checking a rig
+
+A puppet loads even when parts of its rig are missing or misnamed; the parts
+just don't move. `manim-puppet check` lists what it finds, each with a hint:
+
+```
+$ manim-puppet check Name.pupp
+Checking Name.pupp
+  found: parts Head, Body, Mouth, ...; mouth shapes 12; head views 3; limbs left_arm, right_arm
+  warning puppet.toml [deform]: unknown setting 'resolutoin' (did you mean 'resolution'?)
+  warning eyebrows: found Left Eyebrow but no Right Eyebrow
+      hint: name the layer "Right Eyebrow", or map it: [layers] right_eyebrow = "..."
+  warning left_arm: no Left Elbow handle: the joints are guessed from the layers' shapes
+      hint: add small shapes named 'Left Elbow' at the joints, or place them in the studio's rigging editor
+0 errors, 3 warnings, 0 notes
+```
+
+* **Errors**: the puppet won't load, or a setting it refuses (a misspelt pose
+  channel in `[limits]`, a word where a number goes), or a take that can't be read.
+* **Warnings**: likely mistakes: settings nothing reads, a feature on one side
+  only, limbs without handles, handles outside their layer, missing mouth shapes
+  (with what lip sync shows instead), names in `puppet.toml` the artwork lacks.
+* **Notes**: fine if intended, such as no eyebrows at all, or no Smile mouth.
+
+It exits with an error code when there are errors, so you can use it in CI
+(`--strict` fails on warnings too). `--json` prints the report as JSON, and
+`manim_puppet.check.check(path)` returns it in Python. The studio's rigging
+editor shows the same report under the layers, and updates it as you edit.
+
 ## Example avatar: Sam
 
 [`examples/assets/sam.pupp`](https://github.com/christopher-hampson/manim-puppet/blob/main/examples/assets/sam.pupp) is a ready-made avatar that uses every standard layer name. Start from it, or use it to see what a rig needs:

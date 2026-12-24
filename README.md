@@ -185,6 +185,12 @@ uv run manim-puppet import Character.puppet          # -> Character.pupp/
 * `audio/`: any sound files in the archive.
 * `source/`: the original `.ai` and `.arf` files, kept for reference.
 
+After converting, `import` prints the [rig check](#checking-a-rig) of the new bundle: what it recognised and what to fix.
+
+In the [studio](#recording-studio), **Import .puppet…** in the top bar does the same: pick a `.puppet`, and the studio converts it next to the open puppet, shows the rig check and switches to the new puppet (its takes become the take library).
+
+Illustrator files from CS6 onward are read, and duplicated layer names such as `Ah 2` or `Oh copy` still count as mouth shapes.
+
 Character Animator's own names work unchanged: `+Mouth` visemes, `Head Turner` views, `Left/Right Blink`, and swap sets for trigger layers.
 
 **Limitations**

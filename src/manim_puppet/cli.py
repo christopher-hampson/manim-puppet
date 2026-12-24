@@ -76,7 +76,7 @@ def _layer(args):
 
 def _import(args):
     from .ch_import import import_puppet
-    from .puppet import Puppet
+    from .check import check
 
     out = Path(args.output or Path(args.puppet).stem)
     if out.suffix.lower() != ".pupp":
@@ -85,12 +85,14 @@ def _import(args):
     print(f"bundle   -> {out}/")
     for t in summary["takes"]:
         print(f"take     -> {out / t}")
+    for skipped in summary.get("skipped", []):
+        print(f"skipped  take {skipped}")
     for side, joints in summary["handles"].items():
         print(f"inferred {side.lower()} arm handles: {', '.join(joints)}")
     if args.outline:
         print("\n".join(summary["outline"]))
     print()
-    print(Puppet(out).describe())
+    print(check(out))           # what was recognised, and what to fix
 
 
 def _pack(args):

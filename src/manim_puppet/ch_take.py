@@ -69,6 +69,8 @@ def read_take(path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
                             idx = struct.unpack(">I", d["FCIA"][:4])[0]
                             crv = d["CrvA"]
                             n = struct.unpack(">Q", crv[:8])[0]
+                            if n == 0:          # a channel with no curve in this frame
+                                continue
                             arr = np.frombuffer(crv[8:8 + n * 64], "<f8").reshape(n, 4, 2)
                             segs.setdefault(idx, []).append(arr)
     if not segs:

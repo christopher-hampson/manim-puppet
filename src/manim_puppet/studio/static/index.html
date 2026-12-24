@@ -10,6 +10,8 @@
 <header>
   <div class="brand"><span class="logo">◐</span> manim-puppet <b>studio</b></div>
   <div class="puppet-name" id="puppetName">…</div>
+  <button id="importBtn" class="ghost" title="Convert an Adobe Character Animator .puppet and open it">Import .puppet…</button>
+  <input type="file" id="importFile" accept=".puppet" hidden>
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Live</span></div>
   <div class="spacer"></div>
   <button id="rigBtn" class="toggle" title="Rigging editor: handles, limbs and dangles">Rig</button>
@@ -139,6 +141,12 @@
   <div class="dlg-title">Use this take in Manim</div>
   <pre id="codeText"></pre>
   <div class="row"><button id="copyCode">Copy</button><button id="closeCode" class="ghost">Close</button></div>
+</dialog>
+
+<dialog id="importDlg">
+  <div class="dlg-title" id="importTitle">Import</div>
+  <div id="importBody" class="rig-check"></div>
+  <div class="row"><button id="importRig">Open the rigging editor</button><button id="closeImport" class="ghost">Close</button></div>
 </dialog>
 
 <dialog id="helpDlg">

@@ -12,7 +12,10 @@ Only listens on 127.0.0.1. Routes:
 * ``/api/takes/<id>/code``    a Manim scene that replays the take
 * ``/api/takes/<id>/data``    channels, lip sync and waveform for the take editor
 * ``/takes/<file>``           take files (audio for playback, JSON)
+* ``/api/check``               the rig check of the open puppet
 * ``POST /api/cmd``           ``{"cmd": ..., ...}`` controls
+* ``POST /api/import``        a Character Animator ``.puppet`` (the raw file, its name in
+  ``X-Filename``): converted next to the open puppet, then opened
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .engine import Studio
+
+#: the largest .puppet the studio accepts for import
+MAX_IMPORT = 512 << 20
 
 STATIC = Path(__file__).parent / "static"
 TAKE_FILE = re.compile(r"^[a-z0-9_-]+(\.motion\.json|\.visemes\.json|\.wav)$")
@@ -128,10 +134,12 @@ def _handler(studio: Studio):
 
         # -------------------------------------------------------- POST
         def do_POST(self):
-            if self.path != "/api/cmd":
+            if self.path not in ("/api/cmd", "/api/import"):
                 return self._send(404, b"not found", "text/plain")
             if self.headers.get("Origin") not in (None, f"http://{self.headers.get('Host')}"):
                 return self._send(403, b"cross-origin request refused", "text/plain")
+            if self.path == "/api/import":
+                return self._import()
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 msg = json.loads(self.rfile.read(n) or b"{}")
@@ -142,6 +150,25 @@ def _handler(studio: Studio):
                 studio.log(str(exc), "error")
                 return self._json({"ok": False, "error": str(exc)}, 500)
             self._json({"ok": True, **(result or {})})
+
+        def _import(self):
+            from urllib.parse import unquote
+
+            n = int(self.headers.get("Content-Length", 0))
+            if n <= 0:
+                return self._json({"ok": False, "error": "no file was sent"}, 400)
+            if n > MAX_IMPORT:
+                return self._json({"ok": False, "error": f"that file is over {MAX_IMPORT >> 20} MB"}, 413)
+            name = Path(unquote(self.headers.get("X-Filename", "puppet.puppet"))).name
+            data = self.rfile.read(n)
+            try:
+                result = studio.import_puppet(data, name)
+            except (ValueError, NotImplementedError, KeyError) as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # reported in the UI
+                studio.log(f"import failed: {exc}", "error")
+                return self._json({"ok": False, "error": f"could not import {name}: {exc}"}, 500)
+            self._json({"ok": True, **result})
 
     return Handler
 

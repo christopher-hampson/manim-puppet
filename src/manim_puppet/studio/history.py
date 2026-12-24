@@ -47,6 +47,12 @@ class History:
         self._n = 0
 
     # ------------------------------------------------------------ stacks
+    def clear(self):
+        """Forget every step (the studio opened another puppet)."""
+        with self._lock:
+            self._undo.clear()
+            self._redo.clear()
+
     def push(self, label: str, undo, redo, key: str | None = None):
         """Record an action that has just been done."""
         with self._lock:

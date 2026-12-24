@@ -544,18 +544,21 @@ async function loadRig() {
 function rigHelp(text) { $("rigHelp").textContent = text; }
 
 // "manim-puppet check" on the saved puppet, shown under the layers
+function checkHtml(d) {
+  const n = lv => d.issues.filter(i => i.level === lv).length;
+  const rows = d.issues.map(i => `<div class="is ${i.level}"><span class="lv">${i.level}</span>`
+    + (i.where ? `<b>${escapeHtml(i.where)}</b>: ` : "") + escapeHtml(i.message)
+    + (i.hint ? `<div class="hint">${escapeHtml(i.hint)}</div>` : "") + "</div>").join("");
+  return d.issues.length
+    ? `<div>${n("error")} errors, ${n("warning")} warnings, ${n("note")} notes</div>${rows}`
+    : `<div class="okmsg">The rig looks complete.</div>`;
+}
+
 async function checkRig() {
   const box = $("rigCheck");
   box.innerHTML = "<i>checking…</i>";
   try {
-    const d = await (await fetch("/api/check")).json();
-    const n = lv => d.issues.filter(i => i.level === lv).length;
-    const rows = d.issues.map(i => `<div class="is ${i.level}"><span class="lv">${i.level}</span>`
-      + (i.where ? `<b>${escapeHtml(i.where)}</b>: ` : "") + escapeHtml(i.message)
-      + (i.hint ? `<div class="hint">${escapeHtml(i.hint)}</div>` : "") + "</div>").join("");
-    box.innerHTML = d.issues.length
-      ? `<div>${n("error")} errors, ${n("warning")} warnings, ${n("note")} notes</div>${rows}`
-      : `<div class="okmsg">The rig looks complete.</div>`;
+    box.innerHTML = checkHtml(await (await fetch("/api/check")).json());
   } catch (e) {
     box.innerHTML = `<div class="is error"><span class="lv">error</span>could not check: ${escapeHtml(String(e))}</div>`;
   }
@@ -925,6 +928,41 @@ $("saveSettings").onclick = async () => { const r = await cmd("save_settings"); 
 $("helpBtn").onclick = () => $("helpDlg").showModal();
 $("closeHelp").onclick = () => $("helpDlg").close();
 $("closeCode").onclick = () => $("codeDlg").close();
+
+// ---------------------------------------------------------------- import
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async () => {
+  const f = $("importFile").files[0];
+  $("importFile").value = "";
+  if (!f) return;
+  const btn = $("importBtn");
+  btn.disabled = true; btn.textContent = "Importing…";
+  toast(`Converting ${f.name}…`);
+  try {
+    const r = await fetch("/api/import", {
+      method: "POST", body: f,
+      headers: {"Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(f.name)},
+    });
+    const j = await r.json();
+    if (!j.ok) { toast(j.error || "import failed", true); return; }
+    triggersBuilt = ""; takesVersion = null;
+    $("importTitle").textContent = `Imported ${j.puppet}`;
+    const takes = j.takes ? `<div>${j.takes} take${j.takes === 1 ? "" : "s"} converted into its library.</div>` : "";
+    const skipped = (j.skipped || []).map(s => `<div class="is warning"><span class="lv">skipped</span>${escapeHtml(s)}</div>`).join("");
+    $("importBody").innerHTML = `<div class="muted small">Saved as ${escapeHtml(j.folder)}</div>${takes}${skipped}`
+      + `<div class="dlg-sub">Rig check</div>` + checkHtml(j.check);
+    $("importDlg").showModal();
+  } catch (e) {
+    toast("studio not reachable", true);
+  } finally {
+    btn.disabled = false; btn.textContent = "Import .puppet…";
+  }
+};
+$("closeImport").onclick = () => $("importDlg").close();
+$("importRig").onclick = () => {
+  $("importDlg").close();
+  if (!S.rig_mode) $("rigBtn").click();
+};
 $("copyCode").onclick = () => { navigator.clipboard.writeText($("codeText").textContent); toast("Copied"); };
 
 document.addEventListener("keydown", (e) => {

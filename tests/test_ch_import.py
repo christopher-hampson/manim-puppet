@@ -2,6 +2,7 @@
 
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,30 @@ def _fake_ai(text: str) -> bytes:
     return (b"%PDF-1.6\n1 0 obj\n<< /AIPrivateData1 2 0 R >>\nendobj\n"
             + b"2 0 obj\n<< /Length %d >>\nstream\n" % len(data) + data
             + b"\nendstream\nendobj\n%%EOF\n")
+
+
+def test_older_illustrator_files_and_several_layers():
+    """Illustrator CS6 puts a plain header before zlib data; every top layer counts."""
+    from manim_puppet.naming import canonical_viseme
+
+    layers = ("%AI5_BeginLayer\n1 1 1 1 0 0 1 0 79 128 255 0 50 0 Lb\n(Layer 2) Ln\n0 A\nLB\n%AI5_EndLayer--\n"
+              "%AI5_BeginLayer\n1 1 1 1 0 0 1 0 79 128 255 0 50 0 Lb\n(+Flame) Ln\n"
+              "%AI5_BeginLayer\n0 1 1 1 0 0 1 9 255 102 0 0 50 0 Lb\n(Sketch) Ln\n" + _rect(0, 0, 5, 5)
+              + "LB\n%AI5_EndLayer--\n" + _rect(0, 0, 10, 20) + "LB\n%AI5_EndLayer--\n")
+    text = "%%BoundingBox: 0 0 10 20\n%AI7_Thumbnail: 1 1 8\n" + layers
+    head, tail = text.split("%AI5_BeginLayer", 1)
+    data = (head.encode() + b"%AI12_CompressedData"
+            + zlib.compress(("%AI5_BeginLayer" + tail).encode("latin1")))
+    ai = (b"%PDF-1.5\n1 0 obj\n<< /AIPrivateData1 2 0 R >>\nendobj\n"
+          + b"2 0 obj\n<< /Length %d >>\nstream\n" % len(data) + data + b"\nendstream\nendobj\n%%EOF\n")
+    tree = AIParser(read_ai_native(ai)).parse()
+    tops = [a.name for a in tree.children]
+    assert tops == ["Layer 2", "+Flame"]
+    flame = tree.children[1]
+    assert flame.children[0].name == "Sketch" and flame.children[0].hidden      # sublayer, hidden
+    assert flame.children[1].kind == "path"
+    # duplicated layers keep their mouth shape: "Ah 2", "Oh copy"
+    assert [canonical_viseme(n) for n in ("Ah 2", "Oh copy", "W-Oo copy 3", "Layer 2")] == ["Aa", "Oh", "W-Oo", None]
 
 
 def test_native_stream_round_trip():
@@ -117,7 +142,12 @@ def _arf(channels, frames):
     frs = b""
     for t0, t1, vals in frames:
         curves = b""
-        for i, (v0, v1) in enumerate(vals):
+        for i, pair in enumerate(vals):
+            if pair is None:                                    # a channel with no curve here
+                curves += _chunk(b"FCIL", _chunk(b"FCIA", struct.pack(">I", i))
+                                 + _chunk(b"CrvA", struct.pack(">Q", 0)), True)
+                continue
+            v0, v1 = pair
             seg = np.array([[t0, v0], [t0 + (t1 - t0) / 3, v0], [t0 + 2 * (t1 - t0) / 3, v1],
                             [t1, v1]], "<f8")
             crv = struct.pack(">Q", 1) + seg.tobytes()
@@ -146,3 +176,15 @@ def test_arf_take(tmp_path):
     assert blink[np.argmin(np.abs(track.times - 1.0))] > 0.9
     assert blink[0] == 0
     assert track.channels["head_tilt"][-1] > track.channels["head_tilt"][0]
+
+
+def test_arf_take_with_an_empty_curve(tmp_path):
+    """A frame can hold a channel with no curve segments: it is skipped."""
+    base = "BehaviorOutput/Adobe.FaceTracker2.js/cameraInput/TIB1/Filtered/Head/Head/"
+    names = [base + "Orient/Z", base + "LeftEyebrow"]
+    path = tmp_path / "e.arf"
+    path.write_bytes(_arf(names, [(10.0, 10.5, [(0, 1), None]), (10.5, 11.0, [(1, 0), (1, 1)])]))
+    chans = read_take(path)
+    t, v = chans[base + "Orient/Z"]
+    assert t[0] == 0 and t[-1] == pytest.approx(1.0)
+    assert chans[base + "LeftEyebrow"][0][0] == pytest.approx(0.5)

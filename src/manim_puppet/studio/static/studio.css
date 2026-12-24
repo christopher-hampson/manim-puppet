@@ -152,3 +152,6 @@ button.toggle.on#rigBtn { background: #3d2f12; border-color: var(--warn); }
 .rig-check .note .lv { color: var(--muted); }
 .rig-check .hint { color: var(--muted); margin-left: 8px; }
 .rig-check .okmsg { color: #7bd88f; }
+#importDlg { max-width: 640px; }
+#importBody { max-height: 60vh; overflow: auto; margin: 8px 0; }
+.dlg-sub { margin-top: 10px; font-weight: 600; }

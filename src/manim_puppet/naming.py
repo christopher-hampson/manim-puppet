@@ -78,9 +78,18 @@ VISEME_FALLBACKS = {
 }
 
 
+_DUPLICATE = re.compile(r"(\s+copy)?(\s+\d+)?$", re.I)
+
+
 def canonical_viseme(name: str | None) -> str | None:
-    """Map a layer or track name to a canonical viseme, or ``None``."""
-    return _VISEME_ALIASES.get(norm(name))
+    """Map a layer or track name to a canonical viseme, or ``None``.
+
+    Illustrator's names for duplicated layers count too: ``"Ah 2"``,
+    ``"Oh copy"`` and ``"Oh copy 3"`` are ``Aa`` and ``Oh``."""
+    v = _VISEME_ALIASES.get(norm(name))
+    if v is None and name:
+        v = _VISEME_ALIASES.get(norm(_DUPLICATE.sub("", decode_name(name))))
+    return v
 
 
 # --------------------------------------------------------------------------

@@ -50,14 +50,19 @@ def read_ai_native(ai_bytes: bytes) -> str:
         if b"FlateDecode" in hdr:
             raw = zlib.decompress(raw)
         data += raw
-    if data.startswith(b"%AI24_ZStandard_Data"):
+    # The compressed part may follow a plain-text header (Illustrator CS6 writes
+    # the bounding box and thumbnail first), so look for the marker anywhere.
+    zstd_at, zlib_at = data.find(b"%AI24_ZStandard_Data"), data.find(b"%AI12_CompressedData")
+    if zstd_at >= 0:
         try:
             import zstandard
         except ImportError as exc:  # pragma: no cover
             raise ImportError("this .ai file is ZStandard-compressed: pip install zstandard") from exc
-        data = zstandard.ZstdDecompressor().decompressobj().decompress(data[len(b"%AI24_ZStandard_Data"):])
-    elif data.startswith(b"%AI12_CompressedData"):
-        data = zlib.decompressobj().decompress(data[len(b"%AI12_CompressedData"):])
+        body = data[zstd_at + len(b"%AI24_ZStandard_Data"):]
+        data = data[:zstd_at] + zstandard.ZstdDecompressor().decompressobj().decompress(body)
+    elif zlib_at >= 0:
+        body = data[zlib_at + len(b"%AI12_CompressedData"):]
+        data = data[:zlib_at] + zlib.decompressobj().decompress(body)
     text = data.decode("latin1")
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -188,7 +193,7 @@ class AIParser:
 
         for raw_line in self.text[start:].split("\n"):
             line = raw_line.strip()
-            if line.startswith("%AI5_EndLayer"):
+            if line.startswith(("%%PageTrailer", "%%Trailer", "%%EOF")):
                 break
             if line.startswith("%_"):
                 if line.startswith("%_/ArtDictionary"):
@@ -292,6 +297,18 @@ class AIParser:
                         stack[-1].children.append(c)
                         stack.append(c)
                     elif op in ("U", "*U"):
+                        if len(stack) > 1:
+                            last = stack.pop()
+                    elif op == "Lb":
+                        # a layer (or sublayer): visible preview enabled printing ... Lb
+                        g = Art("group", hidden=operands[0] == "0" if operands else False)
+                        stack[-1].children.append(g)
+                        stack.append(g)
+                        last = g
+                    elif op == "Ln" and operands and operands[-1].startswith("("):
+                        if stack[-1].name is None:
+                            stack[-1].name = clean_name(operands[-1][1:-1])
+                    elif op == "LB":
                         if len(stack) > 1:
                             last = stack.pop()
                 except (ValueError, IndexError):
@@ -717,7 +734,8 @@ def import_puppet(puppet_path, out_dir, *, height: float = 7.0, takes: bool = Tr
         for arf in arfs:
             try:
                 track = take_to_motion(arf)
-            except ValueError:
+            except Exception as exc:             # noqa: BLE001 - one bad take must not stop the import
+                summary.setdefault("skipped", []).append(f"{arf.name}: {exc}")
                 continue
             (out_dir / TAKES).mkdir(exist_ok=True)
             dest = out_dir / TAKES / (_slug(arf.stem) + ".motion.json")

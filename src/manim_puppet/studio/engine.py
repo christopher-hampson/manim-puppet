@@ -295,20 +295,8 @@ class Studio:
     def __init__(self, puppet, *, camera=0, microphone: bool = True, takes=None,
                  size: int = 720, start_camera: bool = True, body_camera=None,
                  history_cache=None):
-        self.puppet_path = Path(puppet).resolve()
-        self.bundle_dir = None
-        if self.puppet_path.suffix.lower() == bundle.SUFFIX or self.puppet_path.is_dir():
-            if not self.puppet_path.is_dir():
-                raise bundle.BundleError(
-                    f"{self.puppet_path.name} is a packed bundle and the studio saves takes into it: "
-                    f"unpack it first (manim-puppet unpack {self.puppet_path.name} -o <folder>)")
-            self.bundle_dir = bundle.check_folder(self.puppet_path)
-        #: the file that "Save settings to puppet" writes
-        self.settings_path = (self.bundle_dir / bundle.MANIFEST if self.bundle_dir else self.puppet_path)
-        default_takes = (self.bundle_dir / bundle.TAKES if self.bundle_dir
-                         else self.puppet_path.parent / "takes")
-        self.takes_dir = Path(takes) if takes else default_takes
-        self.takes_dir.mkdir(parents=True, exist_ok=True)
+        self._takes_override = takes
+        self._set_paths(puppet)
         self.size = size
         self.camera_source = camera
         self.body_source = body_camera
@@ -380,6 +368,85 @@ class Studio:
         self.puppet_info: dict = {}
 
     # ------------------------------------------------------------ lifecycle
+    def _set_paths(self, puppet):
+        """Point the studio at ``puppet``: where it saves settings and takes."""
+        puppet_path = Path(puppet).resolve()
+        bundle_dir = None
+        if puppet_path.suffix.lower() == bundle.SUFFIX or puppet_path.is_dir():
+            if not puppet_path.is_dir():
+                raise bundle.BundleError(
+                    f"{puppet_path.name} is a packed bundle and the studio saves takes into it: "
+                    f"unpack it first (manim-puppet unpack {puppet_path.name} -o <folder>)")
+            bundle_dir = bundle.check_folder(puppet_path)
+        self.puppet_path, self.bundle_dir = puppet_path, bundle_dir
+        #: the file that "Save settings to puppet" writes
+        self.settings_path = (bundle_dir / bundle.MANIFEST if bundle_dir else puppet_path)
+        default_takes = (bundle_dir / bundle.TAKES if bundle_dir else puppet_path.parent / "takes")
+        self.takes_dir = Path(self._takes_override) if self._takes_override else default_takes
+        self.takes_dir.mkdir(parents=True, exist_ok=True)
+
+    def open_puppet(self, puppet) -> dict:
+        """Switch the studio to another puppet (a ``.pupp`` folder or a ``.toml``/``.svg``).
+
+        Recording or playback stops, undo history starts again, and the
+        takes list becomes the new puppet's. The puppet is loaded here, so a
+        broken one is refused and the current one stays."""
+        old = (self.puppet_path, self.bundle_dir, self.settings_path, self.takes_dir)
+        override, self._takes_override = self._takes_override, None   # takes= was for the first puppet
+        try:
+            self._set_paths(puppet)
+            p = self._build_puppet()
+        except Exception:
+            self.puppet_path, self.bundle_dir, self.settings_path, self.takes_dir = old
+            self._takes_override = override
+            raise
+        if self.state != "live":
+            self.stop()
+        self.state, self.playing = "live", None
+        with self._lock:
+            self.settings = deepcopy(DEFAULT_SETTINGS)
+            if self.body_source is not None:
+                self.settings["arms"]["enabled"] = True
+            self._config = p.config
+            self._load_settings_from(p)
+        self.history.clear()
+        self._new_puppet = p
+        self._takes_changed()
+        self.log(f"Opened {self.puppet_path.name}")
+        return {"puppet": self.puppet_path.name}
+
+    def import_puppet(self, data: bytes, filename: str, folder=None) -> dict:
+        """Convert an uploaded Character Animator ``.puppet`` and open it.
+
+        The bundle goes next to the current puppet (or into ``folder``) as
+        ``<Name>.pupp``, numbered if that name is taken. Returns the new
+        puppet's name, its folder, and the rig check of it."""
+        import tempfile
+
+        from ..ch_import import import_puppet
+        from ..check import check
+
+        if not filename.lower().endswith(".puppet"):
+            raise ValueError("choose a Character Animator .puppet file")
+        if not data.startswith(b"PK"):
+            raise ValueError(f"{filename} is not a .puppet archive (a .puppet is a zip file)")
+        base = Path(folder) if folder else (self.bundle_dir or self.puppet_path).parent
+        stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(filename).stem).strip("._") or "Imported"
+        out, n = base / f"{stem}{bundle.SUFFIX}", 2
+        while out.exists():
+            out, n = base / f"{stem}_{n}{bundle.SUFFIX}", n + 1
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "upload.puppet"
+            src.write_bytes(data)
+            try:
+                summary = import_puppet(src, out)
+            except Exception:
+                shutil.rmtree(out, ignore_errors=True)
+                raise
+        self.open_puppet(out)
+        return {"puppet": out.name, "folder": str(out), "takes": len(summary["takes"]),
+                "skipped": summary.get("skipped", []), "check": check(out).to_dict()}
+
     def start(self):
         t = threading.Thread(target=self._render_loop, daemon=True, name="render")
         t.start()
